@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1545'; // suite : voir tests/v1544-import-demande-site.test.js (tarifs livraison v1545)
+const APP_VERSION = 'v1546'; // suite : voir tests/v1546-acompte-marquer-payee.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -12449,6 +12449,137 @@ async function acompteConfirm(){
   openPrintView(html, {title:libelle, extraButtons:(typeof _docMailBtns==='function'?_docMailBtns():'')});
   return id;
 }
+// ════════════════════════════════════════════════════════════════════════════
+// [v1546] MARQUER PAYÉE UNE FACTURE D'ACOMPTE « À RÉGLER »
+// Ben : « Je ne trouve pas de bouton pour déclarer comme payée la facture d'acompte […] afin de pouvoir
+// rapidement envoyer la facture d'acompte acquittée au client […] et que cet argent soit déclaré
+// comme versé et comptabilisé sur la commande ».
+// Avant : une facture d'acompte émise « à régler » le restait pour toujours — l'encaissement saisi
+// sur la commande ne la mettait pas à jour, et rien ne permettait de la remettre acquittée.
+// Après : bouton « 💳 Marquer payée » (carte de la liste + fiche du document) →
+//   • soit un NOUVEAU versement, enregistré sur la commande (CA, reste à encaisser) exactement comme
+//     un encaissement saisi depuis la commande ;
+//   • soit un encaissement DÉJÀ saisi sur la commande, du même montant et sans facture d'acompte :
+//     on le RATTACHE, sans le compter une seconde fois (proposé par défaut s'il existe).
+// Puis la facture passe « réglée » et son HTML reçoit la mention « ACOMPTE ACQUITTÉ » à la place de
+// « À régler » — seul le suivi de règlement change, comme pour les factures (_factPatchRegl) : ni le
+// numéro, ni le montant, ni le rappel de commande ne bougent. L'aperçu s'ouvre, prêt à envoyer.
+// ════════════════════════════════════════════════════════════════════════════
+// Remplace « À régler » par la mention d'acquit dans le HTML mémorisé (PURE). Retire aussi la ligne
+// « conditions de paiement » que seule la version à régler affiche. Renvoie le HTML inchangé si la
+// mention d'acquit y est déjà, ou si la ligne « À régler » est introuvable.
+function acompteHtmlAcquitte(html, paiement){
+  const h = String(html||''), pay = paiement || {};
+  if(/class="acquit"/.test(h)) return h;
+  const reARegler = /<div class="lg"><span><b>À régler<\/b><\/span><span><b>[^<]*<\/b><\/span><\/div>/;
+  if(!reARegler.test(h)) return h;
+  const acquit = `<div class="acquit">✔ ACOMPTE ACQUITTÉ — Réglé${pay.date?` le ${fmtDate(pay.date)}`:''}${pay.moyen?` par ${esc(pay.moyen)}`:''}.</div>`;
+  return h.replace(reARegler, () => acquit)
+    .replace(/(<div class="paiement">Cet acompte sera déduit[^<]*<\/div>)\s*<div class="paiement">[^<]*<\/div>/, '$1');
+}
+// Encaissements de la commande que l'on peut rattacher à cette facture d'acompte (PURE) :
+// libres (sans facture d'acompte) ET du même montant, au centime.
+function acompteEncaissementsRattachables(o, acomptes, d){
+  const mt = money2(+(d&&d.montant)||0);
+  return acomptePaiementsLibres(o, acomptes).filter(p => Math.abs(money2(+p.montant) - mt) < 0.005);
+}
+// Pourquoi on ne peut pas marquer cette facture d'acompte payée ('' = possible) (PURE).
+function acomptePayeeRefus(d, o){
+  if(!d || d.type!=='acompte') return 'Facture d\'acompte introuvable';
+  if(!docEstAcompte(d)) return 'Facture d\'acompte non émise';
+  if(d.regle) return 'Facture d\'acompte déjà réglée ✓';
+  if(!o) return 'Commande de la facture d\'acompte introuvable';
+  if(!((+d.montant||0) > 0)) return 'Facture d\'acompte sans montant';
+  return '';
+}
+async function acompteMarquerPayee(id){
+  const d = await db.documents.get(+id).catch(()=>null);
+  const o = d && d.orderId ? await db.orders.get(+d.orderId).catch(()=>null) : null;
+  const refus = acomptePayeeRefus(d, o);
+  if(refus){ toast(refus); return; }
+  const docs = await db.documents.toArray().catch(()=>[]);
+  const rattach = acompteEncaissementsRattachables(o, acomptesDeCommande(docs, o.id), d);
+  window._acptPayCtx = { id:d.id, rattach };
+  const mt = money2(+d.montant);
+  const solde = orderBalance(o);
+  const opts = rattach.map(p => `<option value="p${p.index}">Déjà encaissé sur la commande le ${fmtDate(p.date)||'?'} · ${esc(p.moyen||'moyen ?')} · ${euro(+p.montant)}</option>`).join('');
+  openModal(`<h3>💳 Facture d'acompte payée</h3>
+    <p style="margin:2px 0 4px"><b>${esc(d.numero||'')}</b> · commande ${esc(orderNumber(o))}</p>
+    <div class="sum-box"><span>Montant de l'acompte</span><b>${euro(mt)}</b></div>
+    <div class="sum-box"><span>Reste à encaisser sur la commande</span><b>${euro(solde)}</b></div>
+    <div class="field"><label>Règlement</label>
+      <select id="acptPaySrc" onchange="acompteMarquerPayeeMaj()">
+        ${opts}
+        <option value="nouveau">Nouveau versement reçu (l'enregistrer sur la commande)</option>
+      </select></div>
+    <div id="acptPayChamps"></div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Annuler</button>
+      <button class="btn gold" onclick="acompteMarquerPayeeConfirm(${d.id})">Marquer payée</button></div>`);
+  const sel = document.getElementById('acptPaySrc'); if(sel) sel.value = rattach.length ? `p${rattach[rattach.length-1].index}` : 'nouveau';
+  acompteMarquerPayeeMaj();
+}
+function acompteMarquerPayeeMaj(){
+  const ctx = window._acptPayCtx; if(!ctx) return;
+  const src = (document.getElementById('acptPaySrc')||{}).value || 'nouveau';
+  const box = document.getElementById('acptPayChamps'); if(!box) return;
+  if(src.charAt(0)==='p'){
+    box.innerHTML = `<p class="note">Ce versement est déjà compté sur la commande : il sera seulement rattaché à la facture d'acompte (pas de double encaissement).</p>`;
+    return;
+  }
+  box.innerHTML = `<div class="field"><label>Date de règlement</label><input type="date" id="acptPayDate" value="${today()}" max="${today()}"></div>
+    <div class="field"><label>Mode de paiement</label>
+      <select id="acptPayMoyen"><option value="">— mode —</option>${PAY_METHODS.map(m=>`<option>${esc(m)}</option>`).join('')}</select></div>
+    <p class="note">Le versement sera enregistré dans les paiements de la commande (chiffre d'affaires, reste à encaisser) — ne le saisis pas une seconde fois depuis la commande.</p>`;
+}
+async function acompteMarquerPayeeConfirm(id){
+  const src = (document.getElementById('acptPaySrc')||{}).value || 'nouveau';
+  const d = await db.documents.get(+id).catch(()=>null);         // relu en base : jamais l'affichage
+  const o = d && d.orderId ? await db.orders.get(+d.orderId).catch(()=>null) : null;
+  const refus = acomptePayeeRefus(d, o);
+  if(refus){ toast(refus); return; }
+  const docs = await db.documents.toArray().catch(()=>[]);
+  const mt = money2(+d.montant);
+  let paiement, paiementIndex;
+  if(src.charAt(0)==='p'){
+    const p = acompteEncaissementsRattachables(o, acomptesDeCommande(docs, o.id), d).find(x => 'p'+x.index === src);
+    if(!p){ toast('Cet encaissement n\'est plus disponible'); return; }
+    paiement = { date:p.date||'', moyen:p.moyen||'' }; paiementIndex = p.index;
+  } else {
+    const date = (document.getElementById('acptPayDate')||{}).value || '';
+    const moyen = (document.getElementById('acptPayMoyen')||{}).value || '';
+    if(!date){ toast('Date de règlement obligatoire'); return; }
+    if(date > today()){ toast('⛔ Date dans le futur interdite'); return; }
+    if(!moyen){ toast('Mode de paiement obligatoire'); return; }
+    if(mt > orderBalance(o) + 0.009){ toast(`La commande n'a plus que ${euro(orderBalance(o))} à encaisser : ce versement y est sans doute déjà saisi.`); return; }
+    o.paiements = (o.paiements||[]).concat([{ date, montant:mt, moyen, acompte:true }]);
+    paiementIndex = o.paiements.length - 1;
+    syncPaymentFields(o);
+    await figerCoutMatiere(o);
+    caInvalideCache();
+    await db.orders.update(o.id, {paiements:o.paiements, paiement:o.paiement, statutPaiement:o.statutPaiement,
+      soldeDu:o.soldeDu, montantEncaisse:o.montantEncaisse, datePaiement:o.datePaiement, reglement:o.reglement,
+      coutMatFige:o.coutMatFige, coutMatFigeLe:o.coutMatFigeLe});
+    paiement = { date, moyen };
+  }
+  const html = acompteHtmlAcquitte(d.html, paiement);
+  await db.documents.update(d.id, { regle:true, paiement, paiementIndex, html });
+  if(typeof markUnsaved==='function') markUnsaved();
+  const _retourEnCours = !!(typeof _histReady!=='undefined' && _histReady && history.state && history.state.kind==='modal');
+  closeModal();
+  if(_retourEnCours){
+    await new Promise(ok => {
+      const fin = () => { window.removeEventListener('popstate', fin); clearTimeout(t); ok(); };
+      const t = setTimeout(fin, 700);
+      window.addEventListener('popstate', fin);
+    });
+  }
+  toast(`✓ Facture d'acompte ${d.numero||''} réglée (${euro(mt)})`);
+  if(view==='documents') renderDocuments();
+  const client = d.clientId ? await db.clients.get(d.clientId).catch(()=>null) : null;
+  const libelle = `Facture d'acompte ${d.numero||''}`.trim();
+  if(typeof _prepDocPdfMail==='function') _prepDocPdfMail(html, libelle, client, mt, {});
+  openPrintView(html, {title:libelle, extraButtons:(typeof _docMailBtns==='function'?_docMailBtns():'')});
+}
 // Aperçu du PROCHAIN numéro SANS l'attribuer (pour affichage avant validation).
 function peekFactureNumero(){
   const d=new Date();
@@ -12608,6 +12739,7 @@ async function renderDocuments(){
         <b style="color:var(--bordeaux)">${euro(d.montant||0)}</b>
       </div>
       ${d.type==='facture' && d.statut==='emise' && !d._annulee ? `<div style="margin-top:8px"><button class="btn gold sm" style="width:100%" onclick="event.stopPropagation();docMarkPaid(${d.id},1)">💳 Marquer payée</button></div>` : ''}
+      ${docEstAcompte(d) && !d.regle ? `<div style="margin-top:8px"><button class="btn gold sm" style="width:100%" onclick="event.stopPropagation();acompteMarquerPayee(${d.id})">💳 Marquer payée</button></div>` : ''}
       </div>
     </div>`;
   // Bloc repliable (chevron) pour les documents archivés.
@@ -12803,7 +12935,8 @@ async function docOpen(id){
       <div class="sum-box" style="margin-top:8px"><span>Total de la commande</span><b>${euro(+d.montantCommande||0)}</b></div>
       ${d.regle
         ? `<div class="sum-box" style="border:1px solid #cde8cd;background:#eef6ee"><span>💳 Réglé${d.paiement&&d.paiement.date?` le ${fmtDate(d.paiement.date)}`:''}${d.paiement&&d.paiement.moyen?` · ${esc(d.paiement.moyen)}`:''}</span><b style="color:#2e7d32">${euro(d.montant||0)}</b></div>`
-        : `<div class="sum-box"><span><b>À régler</b> — encaisse-le depuis la commande quand il arrive</span><b style="color:#b3261e">${euro(d.montant||0)}</b></div>`}
+        : `<div class="sum-box"><span><b>À régler</b></span><b style="color:#b3261e">${euro(d.montant||0)}</b></div>
+           <button class="btn gold" style="width:100%;margin-top:6px" onclick="closeModal();acompteMarquerPayee(${d.id})">💳 Marquer payée <span style="font-weight:400;opacity:.85">· date + moyen</span></button>`}
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" onclick="docApercu(${d.id})">👁️ Voir / imprimer</button><button class="btn gold" onclick="docEnvoyerMail(${d.id})">✉️ Envoyer par mail</button></div>
     `:''}
     ${(d.type==='devis'&&d.orderId&&d.statut!=='en_attente')?`<button class="btn ghost sm" style="margin-top:8px" onclick="closeModal();acompteForm(${d.orderId})">🧾 Facture d'acompte</button>`:''}
