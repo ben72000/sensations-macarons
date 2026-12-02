@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1546'; // suite : voir tests/v1546-acompte-marquer-payee.test.js
+const APP_VERSION = 'v1547'; // suite : voir tests/v1547-coffrets-identiques.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -24570,6 +24570,104 @@ function repliLigne(i, etat){
   if(etat) ln.repli = true; else delete ln.repli;
   drawLines();
 }
+// [v1547] MODIFIER UN COFFRET ET SES COPIES IDENTIQUES EN UNE FOIS.
+// Ben : « Si j'ai appuyé sur dupliquer un coffret je dois ensuite manuellement modifier chaque coffret si un
+// parfum change. Lors d'un changement d'un coffret, poser la question « appliquer à tous les coffrets
+// identiques » ; si oui, le changement se fait aussitôt sur l'ensemble. Si non, un sélecteur permet de
+// choisir à combien de coffrets appliquer ce changement. Par défaut 1, modifiable. »
+// FONCTIONNEMENT :
+//  • Chaque carte coffret ouverte mémorise le dernier état où elle était identique à d'autres coffrets
+//    (photo « avant »), HORS de la ligne (WeakMap) : rien n'est jamais écrit dans la commande.
+//  • Les « jumeaux » = les autres coffrets du formulaire identiques à cette photo (taille, parfums, sans
+//    parfum, prix, emballage, remise…). L'affichage replié/ouvert ne compte pas.
+//  • Dès que la carte diffère de sa photo et qu'elle a des jumeaux, un bandeau pose la question :
+//    « Oui, à tous (N) » applique aussitôt ; « Non » ouvre le sélecteur 1…N (1 = ce coffret seulement).
+//  • Les copies restent des lignes INDÉPENDANTES (choix v1510) : on recopie le contenu, rien d'autre.
+//  • Sans réponse, rien ne change pour les autres coffrets : c'est le comportement « 1 » par défaut.
+const _coffretAvant = new WeakMap();      // ligne → photo de son état à l'ouverture de la carte
+const _coffretChoixNb = new WeakSet();     // lignes dont le sélecteur « combien ? » est déplié
+const COFFRET_SIG_IGNORE = ['repli'];
+// Empreinte du CONTENU d'un coffret (PURE) : clés triées, parfums à 0 retirés, affichage ignoré.
+function coffretSignature(ln){
+  if(!ln || ln.type!=='coffret') return '';
+  const norm = v => {
+    if(Array.isArray(v)) return v.map(norm);
+    if(v && typeof v==='object'){
+      const o = {};
+      Object.keys(v).sort().forEach(k => { if(v[k]!==undefined) o[k] = norm(v[k]); });
+      return o;
+    }
+    return v;
+  };
+  const c = {};
+  Object.keys(ln).forEach(k => { if(!COFFRET_SIG_IGNORE.includes(k)) c[k] = ln[k]; });
+  const pf = {}; Object.keys(ln.parfums||{}).forEach(k => { if(+ln.parfums[k]>0) pf[k] = +ln.parfums[k]; });
+  c.parfums = pf;
+  if(!(+c.sansParfum>0)) delete c.sansParfum;
+  return JSON.stringify(norm(c));
+}
+// Indices des coffrets identiques à la photo `avant` de la ligne i, sauf i (PURE). Les plus proches de
+// la ligne d'abord (ceux qui la suivent, puis ceux qui la précèdent) : c'est l'ordre d'application.
+function coffretJumeaux(lignes, i, avant){
+  const sig = coffretSignature(avant);
+  if(!sig || !avant) return [];
+  const aDesParfums = Object.values(avant.parfums||{}).some(q=>+q>0) || (+avant.sansParfum||0)>0;
+  if(!aDesParfums) return [];                // un coffret vide n'a pas de « jumeaux » à suivre
+  const apres = [], avantI = [];
+  (lignes||[]).forEach((l, j) => { if(j!==i && l && l.type==='coffret' && coffretSignature(l)===sig) (j>i?apres:avantI).push(j); });
+  return apres.concat(avantI.reverse());
+}
+// Recopie le contenu de la ligne i sur `nb - 1` de ses jumeaux (nb = nombre TOTAL de coffrets concernés,
+// celui-ci compris). Chaque copie garde son état replié/ouvert. Renvoie le nombre de coffrets recopiés.
+function coffretAppliquerAuxJumeaux(lignes, i, jumeaux, nb){
+  const src = lignes[i]; if(!src) return 0;
+  const n = Math.max(0, Math.min((jumeaux||[]).length, Math.floor(+nb||0) - 1));
+  for(let k=0;k<n;k++){
+    const j = jumeaux[k];
+    const c = JSON.parse(JSON.stringify(src));
+    delete c.repli;
+    if(lignes[j] && lignes[j].repli) c.repli = true;
+    lignes[j] = c;
+  }
+  return n;
+}
+// Bandeau de la carte ouverte : '' si rien n'a changé ou s'il n'y a pas de jumeau.
+function coffretBandeauJumeaux(ln, i){
+  const avant = _coffretAvant.get(ln);
+  if(!avant || coffretSignature(ln)===coffretSignature(avant)) return '';
+  const jum = coffretJumeaux(cmdLines, i, avant);
+  if(!jum.length) return '';
+  const total = jum.length + 1;
+  const choix = _coffretChoixNb.has(ln);
+  let opts = ''; for(let n=1;n<=total;n++) opts += `<option value="${n}"${n===1?' selected':''}>${n}${n===1?' (ce coffret seulement)':(n===total?' (tous)':'')}</option>`;
+  return `<div class="banner" style="background:#fff7e6;border-color:#e9c27a;margin:10px 0;display:block">
+    <div style="font-size:.88rem;margin-bottom:8px">🔁 <b>${jum.length} autre${jum.length>1?'s':''} coffret${jum.length>1?'s':''} identique${jum.length>1?'s':''}</b> à celui-ci avant ta modification. Appliquer à tous les coffrets identiques ?</div>
+    ${choix
+      ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+           <label style="font-size:.84rem">Appliquer à</label>
+           <select id="cofNb_${i}" style="font-size:1rem;padding:4px 8px">${opts}</select>
+           <span style="font-size:.84rem">coffret(s) sur ${total}</span>
+           <button type="button" class="btn gold sm" onclick="coffretValiderJumeaux(${i}, document.getElementById('cofNb_${i}').value)">Appliquer</button>
+         </div>`
+      : `<div style="display:flex;gap:8px;flex-wrap:wrap">
+           <button type="button" class="btn gold sm" onclick="coffretValiderJumeaux(${i}, ${total})">Oui, à tous (${total})</button>
+           <button type="button" class="btn sm" onclick="coffretChoisirNb(${i})">Non, choisir combien</button>
+         </div>`}
+  </div>`;
+}
+function coffretChoisirNb(i){ const ln = cmdLines[i]; if(!ln) return; _coffretChoixNb.add(ln); drawLines(); }
+function coffretValiderJumeaux(i, nb){
+  const ln = cmdLines[i]; if(!ln) return;
+  const avant = _coffretAvant.get(ln);
+  const jum = avant ? coffretJumeaux(cmdLines, i, avant) : [];
+  const n = coffretAppliquerAuxJumeaux(cmdLines, i, jum, nb);
+  // La modification est « validée » : nouvelle photo pour ce coffret et ceux recopiés → le bandeau se ferme.
+  _coffretAvant.set(ln, JSON.parse(JSON.stringify(ln)));
+  _coffretChoixNb.delete(ln);
+  for(let k=0;k<n;k++){ const c = cmdLines[jum[k]]; _coffretAvant.set(c, JSON.parse(JSON.stringify(c))); }
+  drawLines();
+  toast(n>0 ? `✓ Modification appliquée à ${n+1} coffrets` : '✓ Modification gardée sur ce coffret seulement');
+}
 // Plusieurs coffrets dans une commande : on les ouvre REPLIÉS (sinon 10 cartes de la hauteur d'un écran).
 function cmdReplierCoffretsSiNombreux(lignes){
   const nb = (lignes||[]).filter(l=>l && l.type==='coffret').length;
@@ -24608,6 +24706,9 @@ function drawLines(){
 }
 
 function drawCoffretLine(ln,i){
+  // [v1547] Photo « avant » = le DERNIER état où ce coffret avait des jumeaux identiques. Tant qu'il est
+  // identique à d'autres, la photo suit ; dès qu'il s'en écarte, elle reste figée → le bandeau s'affiche.
+  if(!_coffretAvant.has(ln) || coffretJumeaux(cmdLines, i, ln).length) _coffretAvant.set(ln, JSON.parse(JSON.stringify(ln)));
   // [v1467] LE SÉLECTEUR AFFICHE LE PRIX RÉELLEMENT APPLIQUÉ. Il montrait `p.prix`, c'est-à-dire
   // la valeur brute du CATALOGUE produits — sans jamais passer par `coffretUnitPrice`, seule
   // fonction qui connaît la grille tarifaire et la case « anciens tarifs ». Résultat : le bandeau
@@ -24681,7 +24782,7 @@ function drawCoffretLine(ln,i){
       <span style="color:#9a8a82">coffrets identiques</span>
       <button type="button" class="btn sm" onclick="dupliquerCoffret(${i}, document.getElementById('dupN_${i}').value)">Dupliquer</button>
       ${cmdLines.filter(x=>x.type==='coffret').length>=2 ? `<button type="button" class="btn sm" onclick="repliLigne(${i},true)">▴ Replier</button>` : ''}
-      <span style="flex-basis:100%;font-size:.74rem;color:#9a8a82">Crée les copies repliées : touche-en une pour la modifier seule.</span>
+      <span style="flex-basis:100%;font-size:.74rem;color:#9a8a82">Crée les copies repliées. Modifie-en une : l'app te proposera de répercuter le changement sur les coffrets identiques.</span>
     </div>
     <div style="display:flex;gap:10px;align-items:flex-start">
       <div class="field" style="flex:1;margin-bottom:0"><label>Nombre de macarons</label><select onchange="setCoffretTaille(${i},this.value)">${nbOpts}</select></div>
@@ -24711,6 +24812,7 @@ function drawCoffretLine(ln,i){
     <div class="sum-box" style="border:2px solid ${rempliCol};background:${totQ===cap?'#eef6ee':(totQ>cap?'#fdf2f1':'#fbf8f3')}">
       <span>${nbDiff} parfum(s)${sansParfum?` + ${sansParfum} sans parfum`:''}</span>
       <b style="color:${rempliCol};font-size:1.1rem">${rempliTxt}${totQ===cap?' ✓':''}</b></div>
+    ${coffretBandeauJumeaux(ln,i)}
     ${over?`<p class="note">${over} parfum(s) au-delà de l'inclus → +${euro(over*FLAVOR_SURCHARGE)}</p>`:''}
     ${lineRemiseRow(ln,i)}
   </div>`;
