@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1547'; // suite : voir tests/v1547-coffrets-identiques.test.js
+const APP_VERSION = 'v1548'; // suite : voir tests/v1548-modifier-lot-matiere.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -10023,7 +10023,7 @@ function _lotRow(row){
     <td>${fmtDate(l.dateReception)}</td><td>${esc(row.matName)}${prixBadge}</td>
     <td>${idtxt}</td><td>${esc(row.supName)}</td>
     <td>${qtyDisp(l.qteRestante, l.materialId)} / ${qtyDisp(l.qteInitiale, l.materialId)} ${esc(dispUnit(l.materialId).u)}</td><td>${fmtDate(l.dlc)}</td>
-    <td><div class="qa-row">${prixBtn}<button class="qa del" onclick="delLot(${l.id})" title="Supprimer le lot">🗑 Suppr.</button></div></td></tr>`;
+    <td><div class="qa-row"><button class="qa edit" onclick="lotEditForm(${l.id})" title="Modifier ce lot (quantité, prix, dates…)">✏️ Modif.</button>${prixBtn}<button class="qa del" onclick="delLot(${l.id})" title="Supprimer le lot">🗑 Suppr.</button></div></td></tr>`;
 }
 function matFilter(q){
   matSearch=q||'';
@@ -10684,6 +10684,122 @@ async function lotPriceSave(id){
   await db.materialLots.update(id, {prix, prixUnitaire:pu});
   closeModal(); renderMaterials();
   toast(prix>0 ? 'Prix enregistré ✓ — coûts mis à jour' : 'Prix remis à 0');
+}
+// ════════════════════════════════════════════════════════════════════════════
+// [v1548] MODIFIER UNE ENTRÉE DE STOCK (LOT DE MATIÈRE PREMIÈRE)
+// Ben : « pouvoir éditer une entrée de stock de matière première. Aujourd'hui il n'est pas possible de
+// modifier une quantité. Il faut supprimer et recommencer en cas d'erreur de saisie. »
+// Bouton « ✏️ » sur chaque lot (Stock → Achats / lots). Tout se corrige : quantité reçue, prix, fournisseur,
+// n° de lot, dates, référence, commentaire — et la matière tant que le lot n'a servi à aucune production.
+// RÈGLE DE LA QUANTITÉ : ce qui a DÉJÀ été utilisé (productions, emballages, inventaire, pertes) reste
+// utilisé. Corriger la quantité reçue décale le stock restant d'autant :
+//   restant = nouvelle quantité reçue − déjà utilisé      (refus si le résultat serait négatif)
+// Le contrôle « restant = reçu − consommé − ajustements » reste donc juste après correction.
+// ════════════════════════════════════════════════════════════════════════════
+// Quantité déjà sortie d'un lot (PURE).
+function lotQteUtilisee(lot){
+  return round3(Math.max(0, (+(lot&&lot.qteInitiale)||0) - (+(lot&&lot.qteRestante)||0)));
+}
+// Nouveau restant après correction de la quantité reçue (PURE) → { ok, qteRestante, utilise, erreur }.
+function lotCorrigerQuantite(lot, nouvelleInitiale){
+  const q = round3(+nouvelleInitiale||0);
+  const utilise = lotQteUtilisee(lot);
+  if(!(q>0)) return { ok:false, utilise, erreur:'Quantité invalide' };
+  const reste = round3(q - utilise);
+  if(reste < -1e-9) return { ok:false, utilise, erreur:'utilise' };
+  return { ok:true, utilise, qteRestante: Math.max(0, reste) };
+}
+// Conversion de la quantité saisie vers l'unité native de la matière (PURE) — même règle que saveLot.
+function lotQteVersNative(qteSaisie, uniteSaisie, uniteNative, estEmballage){
+  let f = 1;
+  if(!estEmballage){
+    if(uniteSaisie==='g' && uniteNative==='kg') f = 1/1000;
+    else if(uniteSaisie==='kg' && uniteNative==='g') f = 1000;
+  }
+  return round3((+qteSaisie||0) * f);
+}
+async function lotEditForm(id){
+  const l = await db.materialLots.get(+id).catch(()=>null); if(!l){ toast('Lot introuvable'); return; }
+  const mats = await db.materials.toArray().catch(()=>[]);
+  const sups = await db.suppliers.toArray().catch(()=>[]);
+  const conso = (await db.prodConsumption.where('materialLotId').equals(l.id).toArray().catch(()=>[])).filter(c=>!c.annuleeInventaire);
+  const mat = mats.find(m=>m.id===l.materialId) || null;
+  const emb = !!(mat && mat.categorie==='emballage');
+  const uNative = (mat && mat.unite) || (emb ? 'unité' : 'kg');
+  // Denrée gérée en kg : on la présente en grammes (comme la saisie de réception par défaut).
+  const uSaisie = emb ? uNative : (uNative==='kg' ? 'g' : uNative);
+  const versSaisie = x => (!emb && uNative==='kg') ? round3((+x||0)*1000) : round3(+x||0);
+  const utilise = lotQteUtilisee(l);
+  const matOpts = sortByName(mats,'nom').map(m=>`<option value="${m.id}" data-unite="${esc(m.unite)}" data-emb="${m.categorie==='emballage'?1:0}" ${m.id===l.materialId?'selected':''}>${esc(m.nom)}${m.marque?' — '+esc(m.marque):''} (${esc(m.unite)})</option>`).join('');
+  const supOpts = `<option value="0">— non précisé —</option>`+sortByName(sups,'nom').map(s=>`<option value="${s.id}" ${s.id===l.supplierId?'selected':''}>${esc(s.nom)}</option>`).join('');
+  openModal(`<h3>✏️ Modifier le lot</h3>
+   <div class="field"><label>Matière</label>
+     <select id="f_mat" onchange="majPrixUnit()" ${conso.length?'disabled':''}>${matOpts}</select>
+     ${conso.length?`<p class="note" style="margin-top:4px">Déjà utilisé par ${conso.length} production(s) : la matière ne peut plus changer (traçabilité).</p>`:''}</div>
+   <div class="row2">
+     <div class="field"><label>Fournisseur</label><select id="f_sup">${supOpts}</select></div>
+     <div class="field"><label>N° lot fournisseur</label><input id="f_lotf" value="${esc(l.lotFournisseur||'')}"></div>
+   </div>
+   <div class="row2">
+     <div class="field"><label>Quantité reçue <span id="qteUniteHint" style="color:#9a8a82;font-weight:400"></span></label>
+       <div style="display:flex;gap:6px;align-items:stretch">
+         <input type="number" step="0.001" id="f_qte" value="${versSaisie(l.qteInitiale)}" oninput="majPrixUnit()" style="flex:1">
+         <select id="f_qteUnite" onchange="majPrixUnit()" style="flex:0 0 auto;width:auto">
+           <option value="g" ${uSaisie==='g'?'selected':''}>g</option>
+           <option value="kg" ${uSaisie==='kg'?'selected':''}>kg</option>
+         </select>
+       </div>
+     </div>
+     <div class="field"><label>Prix total payé (€)</label><input type="number" step="0.01" id="f_prix" value="${+l.prix>0?l.prix:0}" oninput="majPrixUnit()"></div>
+   </div>
+   <div class="field"><label>Prix unitaire</label><div id="f_pu" style="padding:10px 12px;background:var(--creme-2);border-radius:10px;font-weight:600;color:var(--bordeaux)">—</div></div>
+   ${utilise>0?`<div class="sum-box"><span>Déjà utilisé sur ce lot</span><b>${qty(versSaisie(utilise))} ${esc(uSaisie)}</b></div>
+   <p class="note">Le stock restant sera recalculé : quantité reçue − déjà utilisé.</p>`:''}
+   <div class="row2">
+     <div class="field"><label>Date réception</label><input type="date" id="f_date" value="${esc(l.dateReception||'')}"></div>
+     <div class="field" id="f_dlcWrap"><label>DLC / DDM</label><input type="date" id="f_dlc" value="${esc(l.dlc||'')}"></div>
+   </div>
+   <div class="field"><label>Référence produit</label><input id="f_ref" value="${esc(l.refProduit||'')}"></div>
+   <div class="field"><label>Commentaire d'identification</label><input id="f_comm" value="${esc(l.commentaire||'')}"></div>
+   <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn gold" onclick="lotEditSave(${l.id})">Enregistrer</button></div>`);
+  // majPrixUnit présélectionne l'unité native à chaque nouvelle matière : on lui dit que c'est déjà fait.
+  const uSel = document.getElementById('f_qteUnite'); if(uSel) uSel.dataset.lastMat = String(l.materialId);
+  majPrixUnit();
+}
+async function lotEditSave(id){
+  const l = await db.materialLots.get(+id).catch(()=>null); if(!l){ closeModal(); toast('Lot introuvable'); return; }   // relu en base
+  const conso = (await db.prodConsumption.where('materialLotId').equals(l.id).toArray().catch(()=>[])).filter(c=>!c.annuleeInventaire);
+  const matId = conso.length ? l.materialId : (+val('f_mat') || l.materialId);
+  if(matId !== l.materialId && conso.length){ toast('Lot déjà utilisé : la matière ne peut plus changer'); return; }
+  const mat = await db.materials.get(matId).catch(()=>null);
+  const emb = !!(mat && mat.categorie==='emballage');
+  const uNative = (mat && mat.unite) ? mat.unite : 'kg';
+  const qteSaisie = round3(numVal('f_qte'));
+  if(!(qteSaisie>0)){ toast('Quantité invalide'); return; }
+  const qte = lotQteVersNative(qteSaisie, val('f_qteUnite') || 'g', uNative, emb);
+  const calc = lotCorrigerQuantite(l, qte);
+  if(!calc.ok){
+    if(calc.erreur==='utilise'){
+      const f = (!emb && uNative==='kg') ? 1000 : 1, u = (!emb && uNative==='kg') ? 'g' : uNative;
+      toast(`⛔ ${qty(round3(calc.utilise*f))} ${u} de ce lot sont déjà utilisés : la quantité reçue ne peut pas être inférieure.`);
+    } else toast(calc.erreur);
+    return;
+  }
+  const date = val('f_date');
+  if(!date){ toast('Date de réception obligatoire'); return; }
+  const prix = money2(numVal('f_prix'));
+  if(prix < 0){ toast('Prix invalide'); return; }
+  const patch = {
+    materialId: matId, supplierId: +val('f_sup') || 0, lotFournisseur: val('f_lotf'),
+    qteInitiale: qte, qteRestante: calc.qteRestante,
+    prix, prixUnitaire: qte>0 ? (prix/qte) : 0,
+    dateReception: date, dlc: emb ? '' : (val('f_dlc') || ''),
+    refProduit: val('f_ref'), commentaire: val('f_comm')
+  };
+  await db.materialLots.update(l.id, patch);
+  if(typeof markUnsaved==='function') markUnsaved();
+  closeModal(); renderMaterials();
+  toast('Lot modifié ✓ — stock et coûts mis à jour');
 }
 // Rouvre le formulaire de réception en conservant la matière déjà choisie.
 function reopenLotForm(){
