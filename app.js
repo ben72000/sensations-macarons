@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1548'; // suite : voir tests/v1548-modifier-lot-matiere.test.js
+const APP_VERSION = 'v1549'; // suite : voir tests/v1549-pinceau-personnalisation.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -22807,13 +22807,13 @@ function _cmdRow(row, grp){
   return `${periodeBandeau}<div class="cmd-card">
     <div class="cmd-card-head">
       <div class="cmd-client">
-        <b>${clientNom}</b>${o.clientId?` <span class="jump-arrow" onclick="clientPopup(${o.clientId})" title="Fiche client">→</span>`:''}
+        <b>${clientNom}</b>${cmdPinceauHtml(o)}${o.clientId?` <span class="jump-arrow" onclick="clientPopup(${o.clientId})" title="Fiche client">→</span>`:''}
         <div class="cmd-meta">${fmtDate(o.date)}${o.heureLivraison?' · '+esc(o.heureLivraison):''}</div>
         ${adresse?`<div class="cmd-meta">📍 ${adresse}</div>`:''}
       </div>
       <input type="checkbox" class="cmd-check" ${checked} onclick="cmdToggleOne(${o.id},this.checked)" title="Sélectionner">
     </div>
-    <div class="cmd-contenu">${esc(row.resume)}${o.perso?' <span class="tag event">perso</span>':''}${prodBadge?' '+prodBadge:''}</div>
+    <div class="cmd-contenu">${esc(row.resume)}${prodBadge?' '+prodBadge:''}</div>
     <div class="cmd-primary">
       <button class="cmd-pill detail" onclick="cmdView(${o.id})" title="Voir le détail">👁 Détails</button>
       <span class="cmd-montant">${euro(+o.montant)}</span>
@@ -22911,7 +22911,7 @@ function _cmdRowMini(row, opts){
     <input type="checkbox" ${checked} onchange="cmdToggleOne(${o.id}, this.checked)" style="flex:none" onclick="event.stopPropagation()">
     ${marqueur}
     <span style="flex:1;min-width:0;display:flex;flex-direction:column">
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem">${esc(clientNom)}</span>
+      <span style="display:flex;align-items:center;gap:2px;min-width:0;font-size:.9rem"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(clientNom)}</span>${cmdPinceauHtml(o)}</span>
       <span style="color:#8a7a72;font-size:.74rem;white-space:nowrap">${fmtDate(o.date)}</span>
     </span>
     ${resteTxt}
@@ -23227,6 +23227,23 @@ function _isoWeekKey(dateStr){
 // Désormais : un encart unique juste sous le paiement, affiché seulement s'il y a quelque chose à voir.
 // Montants calculés par les MÊMES fonctions que le devis et la facture (grille de la commande).
 // ════════════════════════════════════════════════════════════════════════════
+// [v1549] La commande comporte-t-elle une personnalisation ? (PURE) — mêmes critères que l'encart de la
+// fiche (cmdEncartPersoHtml) : couleurs personnalisées et/ou logo (macarons logo ou forfait création).
+function cmdPersonnalisation(o){
+  if(!o) return { couleurs:false, logo:false, oui:false };
+  const coul = Array.isArray(o.persoCouleurs) && o.persoCouleurs.some(c => c && (c.couleur||c.parfum));
+  const couleurs = !!(o.perso || (+o.persoMacarons||0) > 0 || coul);
+  const logo = !!(o.logo || Math.round(+o.persoLogoNb||0) > 0 || Math.round(+o.forfaitCreationNb||0) > 0);
+  return { couleurs, logo, oui: couleurs || logo };
+}
+// [v1549] Ben : « rajouter un petit logo représentant un pinceau sur le listing des commandes pour les
+// commandes comportant une personnalisation ». Pinceau à côté du nom du client ; l'infobulle précise quoi.
+function cmdPinceauHtml(o){
+  const p = cmdPersonnalisation(o);
+  if(!p.oui) return '';
+  const quoi = [p.couleurs?'couleurs':'', p.logo?'logo':''].filter(Boolean).join(' + ');
+  return ` <span class="cmd-pinceau" title="Personnalisation : ${quoi}" aria-label="Personnalisation : ${quoi}" style="font-size:.95em;flex:none">🖌️</span>`;
+}
 function cmdEncartPersoHtml(o){
   if(!o) return '';
   const blocs = [];
