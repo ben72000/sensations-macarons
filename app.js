@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1549'; // suite : voir tests/v1549-pinceau-personnalisation.test.js
+const APP_VERSION = 'v1550'; // suite : voir tests/v1550-coffrets-resumes-commandes.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -22550,6 +22550,13 @@ async function cmdPeriodCompute(){
   res.dataset.done='1';
 }
 
+// [v1550] Résumé d'une commande dans la liste : les libellés identiques sont comptés au lieu d'être répétés
+// (« Coffret 4 + Coffret 4 + … » × 10 → « 10 × Coffret 4 »). Ordre de première apparition conservé (PURE).
+function cmdResumeLibelles(libelles){
+  const ordre = [], nb = {};
+  (libelles||[]).forEach(l=>{ if(nb[l]==null){ nb[l] = 0; ordre.push(l); } nb[l]++; });
+  return ordre.map(l=> nb[l]>1 ? `${nb[l]} × ${l}` : l).join(' + ');
+}
 async function renderCmd(){
   _cmdSel = new Set();   // sélection réinitialisée à chaque ouverture de l'écran
   cmdTags = new Set();   // filtres par tags réinitialisés à chaque ouverture
@@ -22614,7 +22621,7 @@ async function renderCmd(){
   let _mobMapCmd = {}; try{ _mobMapCmd = await stockMobilisableParParfum(); }catch(_){ _mobMapCmd = {}; }
   _cmdCache = orders.map(o=>{
     const lignes = orderToLines(o);
-    const resume = lignes.length ? lignes.map(lineLabel).join(' + ') : '—';
+    const resume = lignes.length ? cmdResumeLibelles(lignes.map(lineLabel)) : '—';   // [v1550] « 10 × Coffret 4 »
     // produits/parfums pour la recherche
     const prodTxt = lignes.flatMap(ln=>[
       ...(ln.parfums||[]).map(p=>p.nom),
@@ -23364,7 +23371,7 @@ async function cmdView(id){
   const _embRecipes = await db.recipes.toArray().catch(()=>[]);
   const _embItems = await db.recipeItems.toArray().catch(()=>[]);
   const _embRealMap = realPackagingCostMap(_embMats, _embLots);
-  const blocks = lignes.map(ln=>{
+  const _blocLigne = ln=>{
     if(ln.type==='coffret'){
       const parfums=(ln.parfums||[]).filter(p=>p.qte>0);
       const totQ=parfums.reduce((s,p)=>s+(+p.qte||0),0);
@@ -23453,7 +23460,36 @@ async function cmdView(id){
         <div class="sum-box" style="margin-top:8px"><span>${base!==net?`Avant remise ${euro(base)}${remTxt?' · '+remTxt:''}`:'Montant'}</span><b>${euro(net)}</b></div></div>`;
     }
     return '';
-  }).join('');
+  };
+  // [v1550] COFFRETS IDENTIQUES : UNE LIGNE RÉSUMÉE + CHEVRON. Même regroupement que la facture (v1511) ; chaque
+  // coffret reste consultable un par un, avec « ✏️ Modifier » qui ouvre le formulaire directement sur lui.
+  const _blocGroupe = g=>{
+    const L = g.idx.map(j=>lignes[j]), n = L.length, taille = +L[0].taille||0;
+    const total = money2(L.reduce((a,l)=>a+lineTotalStored(l),0));
+    const pu = money2(lineTotalStored(L[0]));
+    const pills = l=>((l.parfums||[]).filter(p=>p.qte>0).map(p=>`<span class="pill">${esc(p.nom)} × ${p.qte}</span>`).join('')
+      + ((+l.sansParfum||0)>0 ? `<span class="pill">${+l.sansParfum} sans parfum</span>` : '')) || '<span class="note">Parfums non détaillés.</span>';
+    const sous = coffretsSousCompos(L);
+    const compo = sous.map(s=>`<div style="margin-top:6px">${sous.length>1?`<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">${s.n} coffret${s.n>1?'s':''} :</div>`:'<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">Dans chaque coffret :</div>'}${pills(s.ln)}</div>`).join('');
+    const incomplets = L.filter(l=>{ const t=(l.parfums||[]).reduce((a,p)=>a+(+p.qte||0),0)+(+l.sansParfum||0); return t!==(+l.taille||0); }).length;
+    const embs = L.map(l=>coffretEmbInfo(l, _embMats, _embLots, _embRealMap));
+    const embTot = money2(embs.reduce((a,e)=>a+(+e.cout||0),0));
+    const embLab = embs.every(e=>e.label===embs[0].label) ? esc(embs[0].label) : 'variés';
+    const detail = L.map((l,k)=>`<div style="margin-top:10px;padding-left:10px;border-left:3px solid #e8dcc0">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+          <span style="font-size:.78rem;color:#9a8a82">Coffret ${k+1}/${n}</span>
+          <button class="btn ghost sm" onclick="cmdForm(${id},{ouvrirLigne:${g.idx[k]}})">✏️ Modifier</button>
+        </div>${_blocLigne(l)}</div>`).join('');
+    return `<div class="cmd-line"><div class="line-type">${n} coffrets de ${taille} macarons <span class="line-sub">${euro(pu)} l'unité</span></div>
+      ${compo}
+      ${incomplets?`<p class="note" style="color:var(--red)">⚠ ${incomplets} coffret${incomplets>1?'s':''} sur ${n} ne ${incomplets>1?'contiennent':'contient'} pas ${taille} macarons.</p>`:''}
+      <div class="sum-box" style="font-size:.82rem;color:#8a7a72"><span>📦 Emballage : ${embLab} <span style="color:#9a8a82">(× ${n})</span></span><b>${euro(embTot)}</b></div>
+      <div class="sum-box" style="margin-top:8px"><span>Sous-total <span style="color:#9a8a82;font-weight:400">${n} × ${euro(pu)}</span></span><b>${euro(total)}</b></div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:.86rem;color:var(--bordeaux);font-weight:600;padding:4px 0">Voir et modifier les ${n} coffrets un par un</summary>${detail}</details>
+    </div>`;
+  };
+  const blocks = cmdGrouperCoffrets(lignes, factCoffretFamille, factCoffretCompoCle)
+    .map(it=> it.kind==='groupe' ? _blocGroupe(it) : _blocLigne(lignes[it.i])).join('');
   // [v1407] Contexte mère/filles pour cet écran : une commande FILLE doit montrer D'OÙ vient
   // son paiement (sinon elle affiche « Payé » sans aucune date ni moyen — incompréhensible) ;
   // une commande MÈRE doit lister ses sous-commandes et son reliquat.
@@ -24038,7 +24074,12 @@ async function cmdForm(id, opts){
   if(opts.prefill && !id && !_cmdDevisId) o = { ...o, ...opts.prefill };
   // Préserver les lignes en cours si on rouvre après ajout d'un client
   if(opts.keepLines && Array.isArray(cmdLines)){ /* cmdLines déjà en mémoire, on le garde */ }
-  else { cmdLines = cmdReplierCoffretsSiNombreux(orderToEditLines(o)); }   // forme objet, parfums conservés ; [v1510] 3 coffrets ou + → repliés
+  else {
+    cmdLines = cmdReplierCoffretsSiNombreux(orderToEditLines(o));   // forme objet, parfums conservés ; [v1510] 3 coffrets ou + → repliés
+    _cmdGroupesOuverts.clear();                                       // [v1550] chaque ouverture repart des lignes résumées
+    // [v1550] « ✏️ Modifier » d'un coffret précis depuis le détail : on l'ouvre (son groupe se déplie de lui-même).
+    if(opts.ouvrirLigne!=null && cmdLines[+opts.ouvrirLigne]) delete cmdLines[+opts.ouvrirLigne].repli;
+  }
   // [REMISE GLOBALE] Référence en euros. Si l'enregistrement porte déjà un montant € fixe, on le reprend.
   // Sinon (ancien format % uniquement), on le convertit UNE fois en euros à partir de la base courante,
   // ce qui fige le montant et évite qu'un « −30 % » ne se réapplique sur un sous-total différent.
@@ -24268,6 +24309,9 @@ async function cmdForm(id, opts){
   drawLines();
   cmdRecalc();
   _cmdOpening = false;
+  if(opts.ouvrirLigne!=null && !opts.keepLines){   // [v1550] amener le coffret à modifier sous les yeux
+    setTimeout(()=>{ const el = document.getElementById('cmdLn_'+(+opts.ouvrirLigne)); if(el && el.scrollIntoView) el.scrollIntoView({block:'start', behavior:'smooth'}); }, 120);
+  }
   // [v1382] Proposer le trajet dès l'ouverture : à ce stade le lieu et le client sont posés.
   // Sur une commande déjà chiffrée, rien n'est écrasé — le bandeau dit seulement d'où viendrait
   // le chiffre, ce qui permet de repérer une saisie aberrante.
@@ -24694,8 +24738,13 @@ function dupliquerCoffret(i, total){
   const copies = [];
   for(let k=1;k<n;k++){ const c = JSON.parse(JSON.stringify(ln)); c.repli = true; copies.push(c); }
   cmdLines.splice(i+1, 0, ...copies);
+  // [v1550] L'ORIGINAL SE REPLIE AUSSI. Ben : « je n'ai pas besoin de voir l'ensemble des coffrets s'ils sont
+  // identiques ». Les N coffrets se lisent alors en UNE ligne résumée (voir drawCoffretGroupe) ; le chevron
+  // les déplie pour en modifier un. Le groupe repart fermé même s'il avait été déplié avant.
+  ln.repli = true;
+  if(typeof _cmdGroupesOuverts!=='undefined' && typeof cmdCoffretFamilleEdition==='function') _cmdGroupesOuverts.delete(cmdCoffretFamilleEdition(ln));
   drawLines();
-  toast(`${n} coffrets identiques : ${n-1} copie${n-1>1?'s':''} ajoutée${n-1>1?'s':''} (repliée${n-1>1?'s':''}, à toucher pour modifier)`);
+  toast(`${n} coffrets identiques : ${n-1} copie${n-1>1?'s':''} ajoutée${n-1>1?'s':''} — résumés en une ligne, ▸ pour les voir et les modifier`);
   return true;
 }
 function repliLigne(i, etat){
@@ -24822,10 +24871,119 @@ function drawCoffretRepliee(ln,i){
   </div>`;
 }
 
+// [v1550] COFFRETS IDENTIQUES RÉSUMÉS EN UNE LIGNE DANS LES COMMANDES.
+// Ben : « quand j'ai une commande avec une multitude de coffrets identiques, ceux-ci sont détaillés. Je n'ai
+// pas besoin de voir l'ensemble des coffrets s'ils sont identiques. Je veux plutôt une ligne résumée de la
+// commande pour visualiser rapidement l'ensemble et un chevron repliable pour voir chaque ligne et la
+// modifier si besoin ».
+// PRÉSENTATION SEULE : les lignes restent une par coffret (choix v1510) ; rien de ce qui suit n'est jamais
+// écrit dans la commande. Même règle de regroupement que les devis/factures (v1511), pour que l'écran et le
+// document disent la même chose : une FAMILLE = même nombre de macarons + même montant + même remise ; elle se
+// résume à partir de 2 coffrets si au moins une composition s'y répète (9 identiques + 1 variante → 1 ligne
+// « 10 coffrets » qui détaille « 9 … / 1 … »). Un groupe prend la place de son PREMIER coffret.
+// `cleFamille(ln)` peut rendre null : la ligne reste alors seule (ex. coffret encore vide dans le formulaire).
+// Renvoie [{kind:'ligne', i} | {kind:'groupe', cle, idx:[indices]}] (PURE).
+function cmdGrouperCoffrets(lignes, cleFamille, cleCompo){
+  const L = lignes||[];
+  const familles = new Map();
+  L.forEach((ln,i)=>{
+    if(!ln || ln.type!=='coffret') return;
+    const k = cleFamille(ln); if(k==null) return;
+    if(!familles.has(k)) familles.set(k, []);
+    familles.get(k).push(i);
+  });
+  const eligibles = new Map();
+  familles.forEach((idx,k)=>{
+    if(idx.length<2) return;
+    const nb = {}; idx.forEach(i=>{ const c = cleCompo(L[i]); nb[c] = (nb[c]||0)+1; });
+    if(Object.values(nb).some(n=>n>=2)) eligibles.set(k, idx);
+  });
+  const vus = new Set(), out = [];
+  L.forEach((ln,i)=>{
+    if(ln && ln.type==='coffret'){
+      const k = cleFamille(ln);
+      if(k!=null && eligibles.has(k)){ if(!vus.has(k)){ vus.add(k); out.push({kind:'groupe', cle:k, idx:eligibles.get(k)}); } return; }
+    }
+    out.push({kind:'ligne', i});
+  });
+  return out;
+}
+// Compositions d'un groupe (lignes au format ENREGISTRÉ), la plus fréquente d'abord : [{n, ln, phrase}] (PURE
+// hors helpers de document). Même découpage que la facture (factGroupeCoffretRows).
+function coffretsSousCompos(lignesDoc){
+  const sous = [], idx = {};
+  (lignesDoc||[]).forEach(l=>{ const k = factCoffretCompoCle(l); if(idx[k]==null){ idx[k] = sous.length; sous.push({ln:l, n:0, rang:sous.length}); } sous[idx[k]].n++; });
+  sous.sort((a,b)=> (b.n-a.n) || (a.rang-b.rang));
+  return sous.map(s=>({n:s.n, ln:s.ln, phrase:factCoffretCompoPhrase(s.ln)}));
+}
+// Ligne du FORMULAIRE (parfums en objet) → forme enregistrée (parfums en tableau) pour les helpers de document.
+function cmdCoffretVersDoc(ln){
+  const pf = Object.entries((ln&&ln.parfums)||{}).filter(([k,q])=>+q>0).map(([nom,qte])=>({nom, qte:+qte}));
+  return Object.assign({}, ln, {parfums: pf});
+}
+// Famille d'un coffret EN SAISIE : null tant qu'il est vide (rien à résumer, et il doit rester sous les yeux).
+function cmdCoffretFamilleEdition(ln){
+  if(!ln || ln.type!=='coffret') return null;
+  const rempli = Object.values(ln.parfums||{}).some(q=>+q>0) || (+ln.sansParfum||0)>0;
+  if(!rempli) return null;
+  return [+ln.taille||0, money2(lineTotalBase(ln)), money2(lineTotal(ln)), ln.remiseType==='euro'?'e':'p', +ln.remisePct||0, +ln.remiseEuro||0].join('|');
+}
+function cmdGroupesEdition(lignes){
+  return cmdGrouperCoffrets(lignes, cmdCoffretFamilleEdition, l=>factCoffretCompoCle(cmdCoffretVersDoc(l)));
+}
+// Groupes dépliés à la main (clé de famille). AFFICHAGE seulement, vidé à chaque ouverture du formulaire.
+// Un groupe dont un coffret est ouvert en modification reste déplié de lui-même : on ne cache jamais une carte
+// en cours de saisie.
+const _cmdGroupesOuverts = new Set();
+function cmdGroupeEstOuvert(g, lignes){
+  return _cmdGroupesOuverts.has(g.cle) || g.idx.some(j=>lignes[j] && !lignes[j].repli);
+}
+function cmdGroupeBasculer(i){
+  const g = cmdGroupesEdition(cmdLines).find(x=>x.kind==='groupe' && x.idx.includes(i));
+  if(!g) return;
+  if(cmdGroupeEstOuvert(g, cmdLines)){
+    _cmdGroupesOuverts.delete(g.cle);
+    g.idx.forEach(j=>{ cmdLines[j].repli = true; });   // refermer = tout replier, sinon il se rouvrirait seul
+  } else {
+    _cmdGroupesOuverts.add(g.cle);
+  }
+  drawLines();
+}
+// Nombre de macarons réellement mis dans un coffret en saisie (parfums + sans parfum).
+function _coffretNbSaisi(ln){ return Object.values(ln.parfums||{}).reduce((a,q)=>a+(+q||0),0) + (+ln.sansParfum||0); }
+// LIGNE RÉSUMÉE d'un groupe + chevron. Le montant affiché est la SOMME des lignes (lineTotal), jamais un
+// « prix × N » recalculé à part : l'écran ne peut pas dire autre chose que le total de la commande.
+function drawCoffretGroupe(g){
+  const idx = g.idx, n = idx.length, L = idx.map(j=>cmdLines[j]);
+  const ouvert = cmdGroupeEstOuvert(g, cmdLines);
+  const taille = +L[0].taille||0;
+  const total = money2(L.reduce((a,l)=>a+lineTotal(l),0));
+  const pu = money2(lineTotal(L[0]));
+  const sous = coffretsSousCompos(L.map(cmdCoffretVersDoc));
+  const compo = sous.length===1
+    ? `<div>${sous[0].phrase ? `composés de ${esc(sous[0].phrase)}` : '<i>composition non détaillée</i>'}</div>`
+    : sous.map(s=>`<div>${s.n} ${s.n>1?'coffrets composés':'coffret composé'} de ${s.phrase?esc(s.phrase):'<i>composition non détaillée</i>'}</div>`).join('');
+  const incomplets = L.filter(l=>_coffretNbSaisi(l)!==(+l.taille||0)).length;
+  const alerte = incomplets ? `<div style="font-size:.8rem;color:var(--red);margin-top:4px">⚠ ${incomplets} coffret${incomplets>1?'s':''} incomplet${incomplets>1?'s':''}</div>` : '';
+  const tete = `<div class="cmd-line cof-groupe" style="padding:10px 14px;cursor:pointer;border-color:#cdb68a;background:#fffdf8;${ouvert?'margin-bottom:8px':''}" onclick="cmdGroupeBasculer(${idx[0]})">
+    <div class="line-head" style="margin-bottom:4px;gap:8px">
+      <span class="line-type"><span style="display:inline-block;width:1.1em;color:#9a7d3a">${ouvert?'▾':'▸'}</span>${n} coffrets de ${taille} macarons</span>
+      <b style="white-space:nowrap">${euro(total)}</b>
+    </div>
+    <div style="font-size:.78rem;color:#9a8a82;padding-left:1.1em;margin-bottom:2px">${euro(pu)} l'unité</div>
+    <div style="font-size:.82rem;color:#6b5b53;padding-left:1.1em">${compo}</div>
+    ${alerte}
+    <div style="font-size:.75rem;color:#9a8a82;margin-top:4px;padding-left:1.1em">${ouvert?'▴ Toucher pour replier':'Toucher pour voir et modifier chaque coffret'}</div>
+  </div>`;
+  if(!ouvert) return tete;
+  const detail = idx.map((j,k)=>`<div id="cmdLn_${j}"><div style="font-size:.72rem;color:#9a8a82;margin:0 0 3px 4px">Coffret ${k+1}/${n}</div>${cmdLines[j].repli ? drawCoffretRepliee(cmdLines[j],j) : drawCoffretLine(cmdLines[j],j)}</div>`).join('');
+  return tete + `<div class="cof-groupe-detail" style="margin:0 0 12px 8px;padding-left:10px;border-left:3px solid #e8dcc0">${detail}</div>`;
+}
+
 function drawLines(){
   const wrap=document.getElementById('linesWrap'); if(!wrap)return;
   if(!cmdLines.length){ wrap.innerHTML='<p class="note">Ajoute au moins un produit ci-dessous (coffret, sachet, événement, grand format, prestation ou don).</p>'; cmdRecalc(); return; }
-  wrap.innerHTML = cmdLines.map((ln,i)=>{
+  const uneLigne = (ln,i)=>{
     if(ln.type==='coffret') return ln.repli ? drawCoffretRepliee(ln,i) : drawCoffretLine(ln,i);
     if(ln.type==='evenement') return drawEventLine(ln,i);
     if(ln.type==='grand') return drawBigLine(ln,i);
@@ -24834,7 +24992,11 @@ function drawLines(){
     if(ln.type==='don') return drawDonLine(ln,i);
     if(ln.type==='prestation') return drawPrestationLine(ln,i);
     return '';
-  }).join('');
+  };
+  // [v1550] Les coffrets identiques passent par leur ligne résumée ; tout le reste s'affiche comme avant.
+  wrap.innerHTML = cmdGroupesEdition(cmdLines).map(it=>
+    it.kind==='groupe' ? drawCoffretGroupe(it) : `<div id="cmdLn_${it.i}">${uneLigne(cmdLines[it.i], it.i)}</div>`
+  ).join('');
   cmdRecalc();
 }
 
