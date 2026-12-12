@@ -5,7 +5,7 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1550'; // suite : voir tests/v1550-coffrets-resumes-commandes.test.js
+const APP_VERSION = 'v1552'; // suite : voir tests/v1552-quantite-par-couleur.test.js
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -22520,14 +22520,17 @@ async function cmdPeriodCompute(){
     if(cmdHasMac) nbCmd++;
   });
   const lignes = Object.entries(parParfum).sort((a,b)=>b[1]-a[1]);
+  // [v1551] Personnalisations (couleurs / logo) des mêmes commandes : même période, même statut.
+  const _cliById = {}; try{ (await db.clients.toArray()).forEach(c=>{ _cliById[c.id]=c; }); }catch(e){}
+  const persoHtml = periodePersoHtml(periodePersoRecap(inRange), _cliById);
   // libellé période lisible
   const fmtP = s => s ? fmtDate(s) : '…';
   const periodeLbl = `${fmtP(d1)} → ${fmtP(d2)}`;
-  if(!lignes.length){
+  if(!lignes.length && !persoHtml){
     res.innerHTML = `<p class="note" style="margin-top:8px">Aucun macaron commandé sur cette période (${esc(periodeLbl)})${stFilter!=='tous'?` au statut « ${esc(stFilter)} »`:''}.</p>`;
     res.dataset.done='1'; return;
   }
-  const maxQ = lignes[0][1];
+  const maxQ = lignes.length ? lignes[0][1] : 0;
   const rows = lignes.map(([nom,q])=>{
     const pct = totalMac>0 ? Math.round(q/totalMac*100) : 0;
     const barW = maxQ>0 ? Math.round(q/maxQ*100) : 0;
@@ -22546,8 +22549,100 @@ async function cmdPeriodCompute(){
     </div>
     ${rows}
     <div style="display:flex;justify-content:space-between;border-top:2px solid #e8dccd;margin-top:8px;padding-top:6px">
-      <b>Total macarons</b><b style="color:var(--bordeaux);font-size:1.05rem">${qty(totalMac)}</b></div>`;
+      <b>Total macarons</b><b style="color:var(--bordeaux);font-size:1.05rem">${qty(totalMac)}</b></div>
+    ${persoHtml}`;
   res.dataset.done='1';
+}
+
+// [v1551] MACARONS PERSONNALISÉS DANS LE RÉCAP PAR PÉRIODE.
+// Ben : « la fonction permettant de consulter le nombre de macarons sur une période donnée n'affiche pas encore
+// les macarons personnalisés avec le détail des logos et/ou couleurs ».
+// Mêmes commandes que le récap parfums (période sur la date d'événement, statut choisi) ; mêmes critères que le
+// pinceau 🖌️ et l'encart de la fiche (cmdPersonnalisation, v1549). Ce que la commande enregistre, et rien de plus :
+//  • couleurs : un NOMBRE de macarons personnalisés par commande (persoMacarons) et une liste couleur → parfum
+//    SANS quantité par couleur. Le récap compte donc les macarons au total, et par couleur le nombre de commandes
+//    et les parfums associés — jamais une quantité par couleur qui serait inventée ;
+//  • logo : nombre de macarons logo (persoLogoNb) et de modèles créés (forfaitCreationNb).
+// Une option cochée sans quantité est signalée (« quantité non renseignée »), pas comptée pour zéro en silence.
+// PURE : renvoie les chiffres ; periodePersoHtml les affiche.
+function periodePersoRecap(orders){
+  const R = { couleurs:{ nbMac:0, nbCmd:0, sansQte:0, parCouleur:[] }, logo:{ nbMac:0, nbCmd:0, sansQte:0, forfaits:0, nbCmdForfait:0 }, commandes:[] };
+  const parCle = new Map();
+  (orders||[]).forEach(o=>{
+    const P = cmdPersonnalisation(o);
+    if(!P.oui) return;
+    const ligne = { id:o.id, date:_orderRefDate(o), clientId:o.clientId, coul:null, logo:null };
+    if(P.couleurs){
+      const n = Math.max(0, Math.round(+o.persoMacarons||0));
+      const liste = (Array.isArray(o.persoCouleurs) ? o.persoCouleurs : []).filter(c=>c && (String(c.couleur||'').trim() || String(c.parfum||'').trim()))
+        .map(c=>({ couleur:String(c.couleur||'').trim(), parfum:String(c.parfum||'').trim(), qte:Math.max(0, Math.round(+c.qte||0)) }));
+      R.couleurs.nbCmd++; R.couleurs.nbMac += n; if(!(n>0)) R.couleurs.sansQte++;
+      const vusIci = new Set();
+      liste.forEach(c=>{
+        const cle = normTxt(c.couleur||'(couleur non précisée)').trim();
+        if(!parCle.has(cle)) parCle.set(cle, { couleur:c.couleur||'', nbCmd:0, nbMac:0, sansQte:new Set(), parfums:new Map() });
+        const e = parCle.get(cle);
+        if(!vusIci.has(cle)){ vusIci.add(cle); e.nbCmd++; }
+        // [v1552] quantité par couleur : additionnée quand elle est saisie ; sinon la commande est comptée à part
+        if(c.qte>0) e.nbMac += c.qte; else e.sansQte.add(o.id);
+        if(c.parfum){ const kp = normTxt(c.parfum).trim(); const v = e.parfums.get(kp) || { nom:c.parfum, n:0 }; v.n++; e.parfums.set(kp, v); }
+      });
+      ligne.coul = { n, liste };
+    }
+    if(P.logo){
+      const n = Math.max(0, Math.round(+o.persoLogoNb||0)), f = Math.max(0, Math.round(+o.forfaitCreationNb||0));
+      R.logo.nbCmd++; R.logo.nbMac += n; R.logo.forfaits += f; if(f>0) R.logo.nbCmdForfait++;
+      if(!(n>0) && !(f>0)) R.logo.sansQte++;
+      ligne.logo = { n, forfaits:f };
+    }
+    R.commandes.push(ligne);
+  });
+  R.couleurs.parCouleur = [...parCle.values()]
+    .map(e=>({ couleur:e.couleur, nbCmd:e.nbCmd, nbMac:e.nbMac, nbCmdSansQte:e.sansQte.size, parfums:[...e.parfums.values()].sort((a,b)=>(b.n-a.n)||a.nom.localeCompare(b.nom)) }))
+    .sort((a,b)=>(b.nbMac-a.nbMac)||(b.nbCmd-a.nbCmd)||a.couleur.localeCompare(b.couleur));
+  R.commandes.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  return R;
+}
+function periodePersoHtml(R, clientsById){
+  if(!R || !R.commandes.length) return '';
+  const C = R.couleurs, L = R.logo;
+  const pl = (n, s, p) => `${n} ${n>1?(p||s+'s'):s}`;
+  const tuile = (ico, titre, val, sous) => `<div style="flex:1;min-width:140px;background:#fff;border:1px solid #e8dccd;border-radius:12px;padding:8px 10px">
+      <div style="font-size:.76rem;color:#7a6a60">${ico} ${titre}</div>
+      <div style="font-size:1.15rem;font-weight:700;color:var(--bordeaux)">${val}</div>
+      <div style="font-size:.74rem;color:#9a8a82">${sous}</div></div>`;
+  const alerte = n => n ? `<div style="font-size:.74rem;color:#b3261e">${pl(n,'commande')} : quantité non renseignée</div>` : '';
+  const tuiles = [];
+  if(C.nbCmd) tuiles.push(tuile('🎨', 'Couleurs', `${qty(C.nbMac)} mac.`, pl(C.nbCmd,'commande')));
+  if(L.nbCmd) tuiles.push(tuile('🖼️', 'Logo', `${qty(L.nbMac)} mac.`, `${pl(L.nbCmd,'commande')}${L.forfaits?` · ${pl(L.forfaits,'modèle créé','modèles créés')}`:''}`));
+  const couleurs = C.parCouleur.length
+    ? `<div style="font-size:.8rem;color:#7a6a60;margin:10px 0 4px">Couleurs demandées</div>` + C.parCouleur.map(e=>`
+      <div style="display:flex;align-items:flex-start;gap:8px;padding:5px 0;border-bottom:1px dashed #eadfce">
+        ${persoPastille(e.couleur)}
+        <div style="flex:1;min-width:0">
+          <div style="font-size:.88rem"><b>${esc(e.couleur||'Couleur non précisée')}</b></div>
+          ${e.parfums.length?`<div style="font-size:.78rem;color:#6b5b53">→ ${e.parfums.map(p=>`${esc(p.nom)}${p.n>1?` <span style="color:#9a8a82">(${p.n})</span>`:''}`).join(', ')}</div>`:'<div style="font-size:.78rem;color:#9a8a82">parfum non précisé</div>'}
+        </div>
+        <span style="text-align:right;white-space:nowrap">${e.nbMac>0?`<b style="color:var(--bordeaux);font-size:.9rem">${qty(e.nbMac)} mac.</b><br>`:''}<span style="font-size:.76rem;color:#9a8a82">${pl(e.nbCmd,'cmd','cmd')}${e.nbCmdSansQte?` · ${e.nbMac>0?'dont ':''}${e.nbCmdSansQte} sans qté`:''}</span></span>
+      </div>`).join('')
+      + (C.parCouleur.some(e=>e.nbCmdSansQte) ? `<div style="font-size:.72rem;color:#9a8a82;margin-top:4px">« sans qté » : commande où la quantité de cette couleur n'a pas été saisie — elle n'est pas comptée dans les macarons de la couleur.</div>` : '')
+    : (C.nbCmd ? `<div style="font-size:.78rem;color:#9a8a82;margin-top:8px">Détail couleur → parfum non renseigné sur ces commandes.</div>` : '');
+  const nomCli = id => { const c = clientsById && clientsById[id]; return c ? (c.nom||c.societe||'Client') : 'Sans client'; };
+  const lignesCmd = R.commandes.map(x=>{
+    const morceaux = [];
+    if(x.coul) morceaux.push(`🎨 ${x.coul.n>0?`${qty(x.coul.n)} mac.`:'<span style="color:#b3261e">qté ?</span>'}${x.coul.liste.length?` <span style="color:#6b5b53">(${x.coul.liste.map(c=>(c.qte>0?c.qte+' ':'')+esc(c.couleur||'?')+(c.parfum?' → '+esc(c.parfum):'')).join(', ')})</span>`:''}`);
+    if(x.logo) morceaux.push(`🖼️ ${x.logo.n>0?`${qty(x.logo.n)} mac. logo`:(x.logo.forfaits?'':'<span style="color:#b3261e">qté ?</span>')}${x.logo.forfaits?`${x.logo.n>0?' · ':''}${pl(x.logo.forfaits,'modèle créé','modèles créés')}`:''}`);
+    return `<div class="sum-box lnk" style="flex-direction:column;align-items:stretch;gap:2px;margin:6px 0;cursor:pointer" onclick="cmdView(${x.id})">
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:.86rem"><b>${esc(nomCli(x.clientId))}</b><span style="color:#9a8a82">${x.date?esc(fmtDate(x.date)):''}</span></div>
+      <div style="font-size:.8rem;line-height:1.45">${morceaux.join('<br>')}</div></div>`;
+  }).join('');
+  return `<div style="margin-top:16px;border:2px solid #AA7C39;background:#fdf8ef;border-radius:14px;padding:10px 12px">
+    <div style="font-weight:700;color:var(--bordeaux);font-size:.95rem;margin-bottom:8px">🖌️ Macarons personnalisés <span style="font-weight:400;font-size:.76rem;color:#9a8a82">— mêmes commandes, même période</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${tuiles.join('')}</div>
+    ${alerte(C.sansQte + L.sansQte)}
+    ${couleurs}
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:.86rem;color:var(--bordeaux);font-weight:600;padding:4px 0">${R.commandes.length>1?`Voir les ${R.commandes.length} commandes personnalisées`:'Voir la commande personnalisée'}</summary>${lignesCmd}</details>
+  </div>`;
 }
 
 // [v1550] Résumé d'une commande dans la liste : les libellés identiques sont comptés au lieu d'être répétés
@@ -23263,8 +23358,10 @@ function cmdEncartPersoHtml(o){
     const resume = nP>0
       ? `<b>${nP} macaron${nP>1?'s':''}</b> · ${euro(mt)}${+o.persoRemiseEur>0?` <span style="color:#3f7d52">(remise −${euro(money2(+o.persoRemiseEur))})</span>`:''}`
       : '<span style="color:#b3261e">quantité non renseignée</span>';
-    const puces = coul.map(c => `<div style="display:flex;align-items:center;gap:8px;padding:3px 0;font-size:.9rem">${persoPastille(c.couleur||'')}<b>${esc(c.couleur||'—')}</b>${c.parfum?`<span style="color:#9a8a82">→</span><span>${esc(c.parfum)}</span>`:''}</div>`).join('');
-    blocs.push(`<div class="cmd-encart-bloc">${titre('🎨', 'Couleurs personnalisées')}<div style="font-size:.9rem;margin-bottom:${puces?'4px':'0'}">${resume}</div>${puces || (nP>0 ? '<div style="font-size:.82rem;color:#9a8a82">Détail couleur → parfum non renseigné</div>' : '')}</div>`);
+    const puces = coul.map(c => `<div style="display:flex;align-items:center;gap:8px;padding:3px 0;font-size:.9rem">${(+c.qte||0)>0?`<b style="min-width:2.4em;text-align:right">${Math.round(+c.qte)} ×</b>`:''}${persoPastille(c.couleur||'')}<b>${esc(c.couleur||'—')}</b>${c.parfum?`<span style="color:#9a8a82">→</span><span>${esc(c.parfum)}</span>`:''}</div>`).join('');
+    const _sRep = persoCoulSomme(coul);   // [v1552] répartition par couleur incomplète ou en trop : on le dit
+    const _ecartRep = (_sRep>0 && _sRep!==Math.round(nP)) ? `<div style="font-size:.8rem;color:#b26a00;margin-top:2px">⚠ Réparti par couleur : ${_sRep} / ${Math.round(nP)||'?'}</div>` : '';
+    blocs.push(`<div class="cmd-encart-bloc">${titre('🎨', 'Couleurs personnalisées')}<div style="font-size:.9rem;margin-bottom:${puces?'4px':'0'}">${resume}</div>${_ecartRep}${puces || (nP>0 ? '<div style="font-size:.82rem;color:#9a8a82">Détail couleur → parfum non renseigné</div>' : '')}</div>`);
   }
   // Logo + forfait création
   const nL = Math.max(0, Math.round(+o.persoLogoNb||0)), nF = Math.max(0, Math.round(+o.forfaitCreationNb||0));
@@ -24197,15 +24294,16 @@ async function cmdForm(id, opts){
    </div>
    <label class="switch-row"><input type="checkbox" id="f_perso" ${o.perso||+o.persoMacarons>0?'checked':''} onchange="cmdPersoToggle()"> Personnalisation des couleurs (+${euro(persoPrixUnitPour())}/macaron)</label>
    <div class="field" id="f_persoWrap" style="${(o.perso||+o.persoMacarons>0)?'':'display:none'}"><label>Nombre de macarons personnalisés <span style="color:#9a8a82;font-weight:400">— pas forcément le total de la commande</span></label>
-     <input type="number" min="0" step="1" id="f_persoNb" value="${o.persoMacarons||''}" placeholder="ex : 24" oninput="cmdRecalc()">
+     <input type="number" min="0" step="1" id="f_persoNb" value="${o.persoMacarons||''}" placeholder="ex : 24" data-auto="${persoTotalSuitSomme(o.persoMacarons, o.persoCouleurs)?'1':'0'}" oninput="this.dataset.auto=(this.value===''?'1':'0');cmdRecalc();cmdPersoCoulMaj()">
      <div class="row2" style="margin-top:8px">
        <div class="field" style="margin:0"><label style="font-weight:400;color:#7a6a60">Remise perso (€)</label>
          <input type="number" min="0" step="0.01" id="f_persoRemEur" value="${+o.persoRemiseEur>0?money2(+o.persoRemiseEur):''}" placeholder="ex : 6" oninput="cmdPersoRemiseFromEuro()"></div>
        <div class="field" style="margin:0"><label style="font-weight:400;color:#7a6a60">Remise perso (%)</label>
          <input type="number" min="0" max="100" step="1" id="f_persoRemPct" placeholder="ex : 100 = offert" oninput="cmdPersoRemiseFromPct()"></div>
      </div>
-     <div style="margin-top:8px"><label style="font-weight:400;color:#7a6a60">Détail couleur \u2194 parfum <span style="color:#9a8a82">— apparaît dans un encadré sur le devis et la facture (facultatif)</span></label>
+     <div style="margin-top:8px"><label style="font-weight:400;color:#7a6a60">Détail quantité · couleur \u2194 parfum <span style="color:#9a8a82">— apparaît dans un encadré sur le devis et la facture (facultatif)</span></label>
        <div id="f_persoCoulList">${cmdPersoCoulRows(o.persoCouleurs)}</div>
+       <div id="f_persoCoulSomme">${persoCoulSommeHtml(o.persoCouleurs, +o.persoMacarons||0)}</div>
        <button type="button" class="btn ghost" style="margin-top:4px;padding:5px 12px;font-size:.8rem" onclick="cmdPersoCoulAdd()">+ Ajouter une couleur</button>
      </div></div>
    <!-- [v1463] Personnalisation LOGO + forfait création. Masqués si non utilisés (comme le bloc
@@ -26491,15 +26589,52 @@ function cmdPersoCount(){
 function cmdPersoCoulRows(list){
   const arr = Array.isArray(list) ? list : [];
   const rows = arr.length ? arr : [{couleur:'',parfum:''}];
-  return rows.map(r=>cmdPersoCoulRowHtml(r.couleur||'', r.parfum||'')).join('');
+  return rows.map(r=>cmdPersoCoulRowHtml(r.couleur||'', r.parfum||'', r.qte)).join('');
 }
-function cmdPersoCoulRowHtml(couleur, parfum){
+// [v1552] QUANTITÉ PAR COULEUR. Ben : « je veux une quantité par couleur ». Champ « Qté » en tête de ligne,
+// facultatif (une ligne sans quantité reste valable, comme avant). Stocké dans persoCouleurs[i].qte.
+function cmdPersoCoulRowHtml(couleur, parfum, qte){
+  const q = Math.round(+qte||0);
   return `<div class="perso-coul-row" style="display:flex;gap:6px;margin-top:4px;align-items:center">`
-    + `<input type="text" class="pc-coul" value="${esc(couleur)}" placeholder="Couleur (ex : Rose pâle)" style="flex:1">`
+    + `<input type="number" class="pc-qte" inputmode="numeric" min="0" step="1" value="${q>0?q:''}" placeholder="Qté" style="width:62px;flex:none" oninput="cmdPersoCoulMaj()">`
+    + `<input type="text" class="pc-coul" value="${esc(couleur)}" placeholder="Couleur (ex : Rose pâle)" style="flex:1;min-width:0">`
     + `<span style="color:#b09a86">\u2192</span>`
-    + `<input type="text" class="pc-parf" value="${esc(parfum)}" placeholder="Parfum" style="flex:1">`
-    + `<button type="button" class="btn ghost" style="padding:4px 9px;font-size:.85rem" onclick="this.closest('.perso-coul-row').remove()">\u00d7</button>`
+    + `<input type="text" class="pc-parf" value="${esc(parfum)}" placeholder="Parfum" style="flex:1;min-width:0">`
+    + `<button type="button" class="btn ghost" style="padding:4px 9px;font-size:.85rem" onclick="this.closest('.perso-coul-row').remove();cmdPersoCoulMaj()">\u00d7</button>`
     + `</div>`;
+}
+// Somme des quantités saisies par couleur (PURE).
+function persoCoulSomme(list){
+  return (Array.isArray(list)?list:[]).reduce((a,c)=>a + Math.max(0, Math.round(+(c&&c.qte)||0)), 0);
+}
+// Le total « Nombre de macarons personnalisés » suit-il la somme par couleur ? Oui s'il est vide ou s'il vaut
+// déjà cette somme ; non dès qu'il a été tapé à une autre valeur — on n'écrase jamais un total voulu (PURE).
+function persoTotalSuitSomme(total, list){
+  const t = Math.round(+total||0);
+  return !(t>0) || t===persoCoulSomme(list);
+}
+// Bandeau sous les couleurs : où en est la répartition (PURE). '' tant qu'aucune quantité n'est saisie.
+function persoCoulSommeHtml(list, total){
+  const s = persoCoulSomme(list), t = Math.round(+total||0);
+  if(!(s>0)) return '';
+  if(s===t) return `<div style="font-size:.8rem;color:#2e7d32;margin-top:4px">✓ ${s} macaron${s>1?'s':''} répartis sur les couleurs</div>`;
+  const ecart = t>0 ? (s<t ? `il en reste ${t-s} à répartir` : `${s-t} de plus que le total`) : 'total non renseigné';
+  return `<div style="font-size:.8rem;color:#b26a00;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">⚠ Réparti : ${s} / ${t||'?'} — ${ecart}
+    <button type="button" class="btn ghost sm" style="font-size:.76rem;padding:3px 8px" onclick="cmdPersoTotalDepuisCouleurs()">Mettre le total à ${s}</button></div>`;
+}
+// Après chaque saisie de quantité : le total suit la somme (s'il n'a pas été tapé à la main), le bandeau se met à jour.
+function cmdPersoCoulMaj(){
+  const list = cmdPersoCoulCollect();
+  const nb = document.getElementById('f_persoNb');
+  const s = persoCoulSomme(list);
+  if(nb && nb.dataset.auto!=='0' && s>0 && +nb.value!==s){ nb.value = s; cmdRecalc(); }
+  const z = document.getElementById('f_persoCoulSomme');
+  if(z) z.innerHTML = persoCoulSommeHtml(list, nb ? +nb.value||0 : 0);
+}
+function cmdPersoTotalDepuisCouleurs(){
+  const nb = document.getElementById('f_persoNb'); if(!nb) return;
+  nb.value = persoCoulSomme(cmdPersoCoulCollect()); nb.dataset.auto = '1';
+  cmdRecalc(); cmdPersoCoulMaj();
 }
 function cmdPersoCoulAdd(){
   const box=document.getElementById('f_persoCoulList'); if(!box) return;
@@ -26512,7 +26647,8 @@ function cmdPersoCoulCollect(){
   box.querySelectorAll('.perso-coul-row').forEach(row=>{
     const c=(row.querySelector('.pc-coul')?.value||'').trim();
     const p=(row.querySelector('.pc-parf')?.value||'').trim();
-    if(c||p) out.push({couleur:c, parfum:p});
+    const q=Math.max(0, Math.round(+(row.querySelector('.pc-qte')?.value)||0));   // [v1552]
+    if(c||p){ const e={couleur:c, parfum:p}; if(q>0) e.qte=q; out.push(e); }
   });
   return out;
 }
@@ -26583,7 +26719,9 @@ function factPersoBox(nbPerso, coul){
     // « Sans personnalisation » (et variantes) : libellé neutre, sans gras.
     const isNS = /sans\s+personnalisation/i.test(parf.normalize('NFD').replace(/[\u0300-\u036f]/g,''));
     const parfCls = isNS ? 'perso-parf perso-parf-ns' : 'perso-parf';
+    const q = Math.round(+c.qte||0);   // [v1552]
     return `<div class="perso-li">`
+      + (q>0 ? `<span class="perso-qte" style="font-weight:600;color:#3a2a24;min-width:2.2em;text-align:right">${q}\u00a0\u00d7</span>` : '')
       + persoPastille(c.couleur||'')
       + `<span class="perso-coul">${esc(c.couleur||'')}</span>`
       + (parf?`<span class="perso-arr">\u2192</span><span class="${parfCls}">${esc(parf)}</span>`:'')
