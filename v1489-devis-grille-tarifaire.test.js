@@ -96,7 +96,8 @@ async function testMigration(){
   const grilleHisto    = { logoPaliers:null, forfaitCreation:0 };
 
   const faire = ctx => new Function('_grilleOption','money2', `
-    ${extractFunction('logoPrixUnitPour')}
+    ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
     ${extractFunction('logoMontantPour')}
     ${extractFunction('forfaitCreationPour')}
     return { logoMontantPour, forfaitCreationPour };

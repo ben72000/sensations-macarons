@@ -7347,3 +7347,174 @@ Suite : `tests/v1534-impression-ios.test.js` (28 assertions).
 - Vérifié dans Chromium sans tête, app complète chargée : facture de 14 commandes → 2 pages A4, logo et polices présents, aperçu écran inchangé, copie retirée à la fermeture. Non vérifiable ici : le comportement réel d'iOS (pas d'iPhone dans la session).
 - Preuve par mutation : retirer l'appel à la page principale → 2 rouges.
 - Hors périmètre : les impressions qui ouvrent une nouvelle fenêtre (étiquettes, liste de courses, livre de recettes).
+
+## v1535 — Factures : impression depuis l'app installée sur iPhone, par PDF
+Suite : `tests/v1535-impression-ios-pdf.test.js` (39 assertions).
+- Constat (Ben, après la v1534) : « Le bouton est toujours inactif ».
+- Vraie cause : depuis iOS 27, dans une app ouverte depuis l'écran d'accueil, iOS ignore `print()` en silence (page comme iframe ; ni feuille, ni erreur, ni évènement — WebKit bug 327504). Safari en onglet imprime toujours. La v1534 reposait sur une fausse cause (l'iframe) et ne pouvait rien changer.
+- app.js : `_pvModePdf()` (app installée + iPhone/iPad, iPad compris quand il se présente comme un Mac) ; `docHtmlVersPdfBlob(html)` met le document en page dans un cadre caché de largeur A4 (règles « print » actives, scripts retirés), relève fonds, bordures, images et chaque mot, les redessine sur un canevas par page (polices du cadre, jamais de foreignObject), coupe entre deux lignes / rangées / blocs `break-inside:avoid` (`_pvDecouperPages`), assemble avec `_buildMultiImagePDF` ; `_pvPdfPreparer` lance la conversion à l'ouverture de l'aperçu ; `printPrintView` → `_pvImprimerViaPdf` → `navigator.share` dans le toucher même (repli : téléchargement). État visible sur le bouton (« ⏳ PDF… ») et dans un bandeau de l'aperçu (les toasts passent dessous).
+- Hors app installée sur iPhone/iPad : chemin v1534 inchangé.
+- Vérifié dans Chromium sans tête, app complète, mode PDF forcé : 3 commandes → 2 pages, 14 → 4 pages A4 ; rendu conforme (logo, QR, polices, couleurs), liseré de coupe corrigé ; nom « Facture F-2026-042.pdf » ; `print()` jamais appelé ; cadre retiré. Non vérifiable ici : un vrai iPhone.
+- Preuve par mutation : retirer l'aiguillage PDF de `printPrintView` ou différer `navigator.share` → 2 rouges.
+- v1534 : la suite reste verte ; son correctif ne sert plus que hors app installée.
+
+## v1536 — Facture d'acompte
+Suite : `tests/v1536-facture-acompte.test.js` (50 assertions).
+- Demande (Ben) : « Créer un bouton facture d'acompte ». Avant : l'acompte n'existait que comme paiement (devis → commande, ou encaissement), visible seulement dans « Déjà réglé » de la facture finale.
+- app.js : type de document `acompte` (jamais `facture` + drapeau : 27 filtres `type==='facture'` en tireraient des conclusions fausses — facture vivante, resynchronisation du statut, CA facturé) ; numéro pris dans la suite légale des factures (`nextFactureNumeroDefinitif`, dont le garde-fou et `factCounterReset` comptent désormais les acomptes) ; `acompteForm` / `acompteConfirm` (encaissement existant non encore facturé, nouveau versement enregistré sur la commande comme un encaissement normal, ou acompte à recevoir) ; plafond = total commande − acomptes déjà facturés, relu en base ; refus si reprise, sous-commande, sans montant, ou facture finale déjà validée ; `factureAcompteHtml` (mêmes styles et mentions que les factures, rappel de la commande, %, acquitté/à régler, solde restant à facturer) ; `factAcomptesMentionHtml` sur la facture finale, hors du bloc <!--REGL-->.
+- Intégration : bouton sur la fiche commande et la fiche devis accepté ; liens croisés commande ↔ devis ↔ factures d'acompte ↔ facture finale ; panneau « Factures d'acompte » dans Devis & Factures ; fiche sans « Supprimer » ; `docDelete` et suppression de la commande citée refusées ; libellés aperçu/mail ; schéma `documents` (enum) étendu.
+- Piège corrigé au passage : fermer le formulaire lance un history.back() asynchrone dont le popstate refermait l'aperçu ouvert juste après → on attend ce retour avant d'ouvrir l'aperçu.
+- Vérifié dans Chromium sans tête, app complète (scénario de bout en bout, voir l'en-tête de la suite) + rendu A4 de la facture d'acompte et de la facture finale.
+- Preuves par mutation : compteur sans acomptes, mention dans <!--REGL-->, plafond retiré, paiements annulés comptés libres → 1 rouge chacune.
+
+## v1537 — Plus de supplément « +3 € par parfum supplémentaire »
+Suite : `tests/v1537-sans-supplement-parfum.test.js` (22 assertions).
+- Demande (Ben) : « Je veux que tu enlèves la règle du +3 € par parfum supplémentaire partout où il apparaît. »
+- app.js : `coffretSupplementParfums(ln, nbDiff, opts)` renvoie 0 pour une ligne enregistrée marquée `sansSupplParfum` (posé par `cmdLinesToStored` depuis v1537) et pour toute ligne en saisie (`{edition:true}` : `lineTotalBase`, `drawCoffretLine`), sauf une ligne d'avant v1537 rouverte (`supplParfumHerite`, posé par `_lineToEdit`). Textes : « prix final — sans supplément parfum » dans l'éditeur, assistant de composition « sans supplément ». Lignes de calcul internes (prévision marché, rentabilité d'une composition) marquées sans supplément. `BOX_FLAVOR_LIMIT` conservé comme cible du générateur de compositions.
+- Historique protégé (même règle que les gros macarons 6,50 € du 08/11) : `lineTotalStored` recalcule à chaque lecture, d'où le marqueur — une commande, un devis ou une facture d'avant v1537 garde son montant, même rouvert puis réenregistré.
+- Vérifié dans Chromium sans tête, app complète : nouveau coffret 6 à 14 € avec 5 parfums → 14 € (20 € avant) en saisie et une fois enregistré ; ancienne ligne identique → 20 € enregistrée, rouverte et réenregistrée.
+- Preuves par mutation : garde édition retirée, marqueur ignoré, héritage perdu à la réouverture, contexte absent de lineTotalBase → rouges.
+
+## v1538 — Commentaire pour le client sur le devis et la facture
+Suite : `tests/v1538-commentaire-client.test.js` (23 assertions).
+- Demande (Ben) : « dans les devis et facture je puisse rajouter un champ libre permettant de laisser un commentaire lisible par le client ».
+- app.js : champ `commentaireClient` (≤ 1000 caractères), DISTINCT de `notes` (notes de travail, libellé précisé « jamais imprimées »). Écrit et relu partout (saveCmd commande et devis, relecture du devis dans cmdForm, devis → commande, commande → devis), affiché sur la fiche commande. `commentaireClientHtml` (échappé, retours à la ligne conservés, bloc insécable) imprimé sur le devis et la facture ; facture groupée : un commentaire par commande, référencé. Bloc borné <!--COMCLI--> : la régénération d'une facture validée reprend celui d'origine (`commentaireClientFige`).
+- Au passage : le mail du devis affichait « (75% du montant totalAffiche) » (nom de variable) → « (75% du montant total) ».
+- Vérifié dans Chromium sans tête, app complète (voir l'en-tête de la suite) + rendu A4 devis et facture.
+- Preuves par mutation : relecture du devis oubliée, régénération sur le commentaire courant, texte non échappé → 1 rouge chacune.
+
+## v1539 — Logo : prix dégressif sur demande (case à cocher)
+Suite : `tests/v1539-logo-prix-degressif.test.js` (23 assertions).
+- Demande (Ben) : « facturer 1 € le macaron même avec plusieurs centaines et cocher la case prix dégressif seulement si le client demande une ristourne ».
+- app.js : `_logoDegressifActif(ctx)` (document : `logoDegressif !== false` ; formulaire : case `f_logoDeg`) ; `logoPrixUnitPour` renvoie le prix du premier palier si la case est décochée. Case dans le bloc logo, libellé des paliers généré depuis la grille (`logoPaliersTexte`), indice « prix de base / prix dégressif » sous le champ ; le document écrit « (tarif dégressif) » quand un palier baisse le prix. Champ écrit et relu partout : saveCmd (booléen explicite), devis enregistré, relecture du devis, devis → commande, commande → devis. Nouveau document : `logoDegressif:false` par défaut.
+- Historique protégé : montant logo recalculé à chaque affichage → document sans le champ (d'avant v1539) = dégressif, prix inchangé même rouvert.
+- Vérifié dans Chromium sans tête, app complète (voir l'en-tête de la suite).
+- Preuves par mutation : historique basculé au prix de base, case ignorée, relecture du devis oubliée → rouges.
+
+## v1540 — Devis groupé depuis une sélection de devis : « message d'incident »
+Suite : `tests/v1540-devis-groupe-selection.test.js` (13 assertions, exécute réellement devisGroupeGenerate).
+- Constat (Ben) : sélection multiple de devis → « Grouper la sélection » → incident.
+- Cause : section DEVIS de `devisGroupeGenerate` → `cautionRowHtml(lignes, o)` alors que la variable est `d` (ligne copiée de la section commandes au câblage de la caution, v1492) → ReferenceError dès qu'un devis est sélectionné. Le test v1492 comptait les appels textuellement et ne pouvait pas le voir. Reproduit dans Chromium sur V1539 (« o is not defined »), disparu sur V1540.
+- Correctif : `cautionRowHtml(lignes, d)`. Au passage : document ouvert dans l'aperçu de l'app (`openPrintView`, PDF + partage sur iPhone, boutons mail sans mention d'acompte) au lieu de `window.open`, après le retour d'historique de la modale.
+- Vérifié dans Chromium sans tête, app complète : Devis & Factures → 2 cases → « Grouper la sélection » → « Générer » → aperçu, 2 sections, 140 € ; mixte devis + commande → 100 €.
+- Preuve par mutation : bug réintroduit → 8 rouges.
+- Garde de motif v1492/v1493 (« acompteMention » doit voir passer « cautionMention ») : précisée pour ignorer les options du message mail (`_prepDocPdfMail`), qui ne sont pas un document enregistré.
+
+## v1541 — Générer le devis d'une commande en un clic (la commande reste)
+Suite : `tests/v1541-devis-depuis-commande.test.js` (20 assertions).
+- Demande (Ben) : « qu'une commande puisse générer un devis via un bouton sans pour autant enlever la commande ; en allant dans le menu devis facture elle s'affiche directement ».
+- app.js : `cmdGenererDevis(id)` — bouton « 📄 Devis » sur la fiche commande (visible même avec paiements ; pas sur une sous-commande). Devis `accepte` + `orderId` (état d'un devis converti — jamais `en_attente`, dont « Convertir en commande » créerait un doublon), `origine:'commande'`, numéro de la suite des devis ; aperçu ouvert après le retour d'historique. Un seul devis par commande (`cmdDevisLie`) : 2e clic → le même, remis à jour s'il est périmé. La commande n'est jamais touchée. L'ancien bouton est renommé « 📝 Repasser en devis » (il enlève la commande).
+- Constructeur UNIQUE `_champsDevisDepuisCommande` pour les 3 chemins commande → devis (nouveau, « Repasser en devis », régénération d'un devis périmé). La régénération oubliait logo, dégressif, grille, mentions acompte/caution et commentaire client : un devis régénéré gardait l'ancien logo face au nouveau total. Test v1499 B repointé sur le constructeur.
+- Vérifié dans Chromium sans tête, app complète (voir l'en-tête de la suite).
+- Preuves par mutation : devis « en attente », doublon à chaque clic, commentaire retiré du constructeur → 1 rouge chacune.
+
+## v1542 — Réductions en vert sur le devis groupé
+Suite : `tests/v1542-reductions-documents-groupes.test.js` (15 assertions, exécute devisGroupeGenerate).
+- Demande (Ben) : les réductions affichées en vert sur chaque devis/facture doivent l'être aussi sur les documents groupés.
+- Constat : la facture (seule ou groupée) les montrait déjà ; le devis groupé n'en montrait aucune sur ses sections DEVIS ni au pied.
+- app.js (`devisGroupeGenerate`) : par section devis « Total devis sans réduction » + `tr.tc-remise` vert « Total des remises (−x %) » (« Remise tarif pro » si la remise saisie l'est) ; pied « Total avant réductions » + `.lg.reduc` vert, sommés sur devis et commandes, part tarif pro selon la règle de la facture (v1519).
+- Au passage : devis seul « Rabais totalAffiche consenti » → « Rabais total consenti » ; pourcentages des récapitulatifs en virgule (devis groupé et facture) ; `.grand` insécable (le total ne se retrouve plus seul en haut d'une page).
+- Vérifié dans Chromium sans tête, app complète + rendu A4.
+- Preuves par mutation : lignes vertes des sections retirées → 3 rouges ; pied retiré → 2 rouges.
+
+## v1543 — Fiche commande : personnalisation, logo et commentaires en évidence
+Suite : `tests/v1543-fiche-commande-perso.test.js` (18 assertions, exécute cmdEncartPersoHtml).
+- Demande (Ben) : voir en évidence, dans le détail d'une commande, couleurs personnalisées, logos et commentaire, sans passer par « Modifier ».
+- app.js : `cmdEncartPersoHtml(o)` — encart sous le paiement, avant les produits, seulement s'il y a quelque chose : couleurs (quantité, montant de la grille via `persoMontant`, remise, pastilles couleur → parfum), logo (quantité × prix = montant, tarif dégressif / prix de base), forfait création, commentaire client (imprimé), notes (internes). Quantités manquantes signalées. Ancienne ligne « Personnalisation couleurs » retirée (prix codé en dur à 0,25 € — faux depuis 0,30 €) ; notes et commentaire ne sont plus répétés en bas. index.html : `.perso-dot`.
+- Test v1538 B repointé sur l'encart.
+- Vérifié dans Chromium sans tête, app complète, fiche à 430 px (capture).
+- Preuves par mutation : encart retiré de la fiche → 1 rouge ; bloc logo neutralisé → rouges.
+
+## v1544 — Demande du site : coller le mail → client + devis + mail type
+Suite : `tests/v1544-import-demande-site.test.js` (33 assertions) + `tests/fixtures-mail-site.txt` (texte réel du formulaire, données personnelles remplacées).
+- Demande (Ben) : copier-coller le mail du formulaire du site pour créer la fiche client, le devis (date, quantités, parfums) et un mail type.
+- app.js : `parseMailSite` (intitulé / valeur, tolérant : « Name », « E-mail », « Prestations », « Choix du(des) coffret(s) et des parfums », « Choisissez votre date de livraison », « Choisissez un créneau de livraison », « Address », + téléphone/message si présents ; e-mail et téléphone repêchés dans tout le texte) ; `siteCoffretsDepuisTexte` (texte libre du client, fautes tolérées, nombres en lettres) ; `siteParfumCanon` (règles ordonnées vers les noms de FLAVORS, inconnus signalés, jamais devinés) ; `siteRepartition` ; `siteZoneLivraison` (zones/tarifs de la boutique : 72000/72100 5 €, limitrophes 10 €, éloignées 20 €, sinon « à chiffrer ») ; `siteClientExistant` (e-mail puis téléphone, jamais le nom seul) ; `mailDevisSiteCorps` (texte de Ben).
+- Écrans : bouton « 📥 Demande du site » (Devis & Factures) → collage → vérification modifiable → client créé (vouvoiement) ou réutilisé (champs vides complétés seulement) → `cmdForm` devis pré-rempli (`opts.prefill`, nouveau document seulement) avec `addLine`/`setCoffretTaille` (prix de la grille) + ligne livraison + notes (créneau, texte du client) → à l'enregistrement : `origine:'site'`, aperçu + mail type ouverts. Le mail type reste celui du devis à chaque réouverture/envoi (`modeleSite`).
+- Vérifié dans Chromium sans tête, app complète (voir l'en-tête de la suite).
+- Preuves par mutation : règle coco citron vert retirée, rapprochement par nom seul, écrasement des champs client → rouges.
+
+## v1545 — Tarifs de livraison des demandes du site (8 € / 12 €)
+Ben : « livraison à 8 € si l'adresse est 72000 ou 72100 Le Mans. Dans le cas contraire : 12 € ».
+`siteZoneLivraison` remplace les 3 zones 5/10/20 € : CP 72000/72100 → 8 € (Le Mans) ; tout autre CP → 12 €
+(Hors Le Mans) ; sans CP, « Le Mans » dans l'adresse → 8 €, sinon 12 € ; adresse vide → pas de ligne.
+Simple pré-remplissage de la ligne « Livraison » du devis, modifiable avant enregistrement.
+Suite : `v1544-import-demande-site.test.js` (37 assertions, assertions A/C/F mises à jour).
+Mutations prouvées : prix Le Mans 8→5, retrait de 72100, prix hors Le Mans 12→10 — toutes détectées.
+E2E Chromium : mail 72000 → devis 60 € (18 + 34 + 8) ; 2e import 72230 → « Livraison — 72230 (Hors Le Mans) 12 ».
+
+## v1546 — Marquer payée une facture d'acompte « à régler »
+Ben : « je ne trouve pas de bouton pour déclarer comme payée la facture d'acompte […] envoyer la facture
+d'acompte acquittée au client […] et que cet argent soit comptabilisé sur la commande ».
+Bouton « 💳 Marquer payée » sur la carte (Devis & Factures → Factures d'acompte) et dans la fiche du document.
+Deux voies : nouveau versement (date + moyen) enregistré sur la commande comme tout encaissement ; ou
+encaissement déjà saisi sur la commande, du même montant et sans facture d'acompte → rattaché sans
+double comptage (proposé par défaut). Refus si le versement dépasse ce qu'il reste à encaisser.
+La facture passe « réglée » ; son HTML remplace « À régler » par « ✔ ACOMPTE ACQUITTÉ — Réglé le … par … »
+(numéro, montant, rappel de commande inchangés), puis l'aperçu s'ouvre prêt à envoyer.
+Suite : `v1546-acompte-marquer-payee.test.js` (25 assertions). Mutations : rattachement sans contrôle de
+montant, déjà réglée acceptée, dépassement du reste, paiement sans marque acompte, bouton sur acompte réglé,
+ligne de conditions non retirée — toutes détectées. (Le garde « déjà acquittée » est un mutant équivalent :
+sans lui, l'absence de « À régler » rend déjà le HTML inchangé.)
+E2E Chromium : 3 cas (nouveau versement, encaissement rattaché, dépassement refusé), aucune erreur JS.
+
+## v1547 — Modifier un coffret et ses copies identiques en une fois
+Ben : « lors d'un changement d'un coffret, poser la question « appliquer à tous les coffrets identiques ».
+Si oui, le changement se fait aussitôt sur l'ensemble. Si non, un sélecteur permet de choisir à combien de
+coffrets appliquer ce changement. Par défaut 1, modifiable. »
+Chaque carte coffret ouverte garde (WeakMap, jamais enregistrée) la photo de son dernier état identique à
+d'autres coffrets. Dès qu'elle s'en écarte, un bandeau s'affiche sous le compteur de remplissage :
+« N autres coffrets identiques… Oui, à tous (N+1) / Non, choisir combien » → sélecteur 1…N+1, 1 par défaut.
+Le contenu est recopié sur les jumeaux les plus proches (après, puis avant) ; chacun garde son état replié ;
+les lignes restent indépendantes (choix v1510). Empreinte : tout le contenu sauf l'affichage (repli),
+parfums à 0 ignorés, clés triées.
+Suite : `v1547-coffrets-identiques.test.js` (24 assertions). Mutations : affichage compté dans l'empreinte,
+parfums à 0 comptés, ordre d'application, nombre décalé d'un, état replié perdu, coffret vide suivi,
+« tous » présélectionné — toutes détectées.
+E2E Chromium : dupliqué ×6 → modifier la 3e → « Non » → 3 → 3 coffrets modifiés ; prix du 1er → « Oui » →
+les 2 restés identiques suivent ; lignes stockées indépendantes ; aucune erreur JS.
+
+## v1548 — Modifier une entrée de stock de matière première (lot)
+Ben : « pouvoir éditer une entrée de stock de matière première. Aujourd'hui il n'est pas possible de modifier
+une quantité. Il faut supprimer et recommencer en cas d'erreur de saisie. »
+Bouton « ✏️ Modif. » sur chaque lot (Matières → lots). Formulaire pré-rempli : matière, fournisseur, n° de lot,
+quantité reçue (en g pour une denrée gérée en kg, sélecteur g/kg), prix total, dates, référence, commentaire.
+Règle : ce qui a déjà été utilisé reste utilisé → restant = nouvelle quantité reçue − déjà utilisé ; refus si
+la nouvelle quantité est inférieure au déjà utilisé. Prix unitaire recalculé. Matière verrouillée dès qu'une
+production a consommé le lot (traçabilité HACCP, même règle que la suppression). Traces d'inventaire et
+d'ouverture conservées.
+Suite : `v1548-modifier-lot-matiere.test.js` (28 assertions). Mutations : refus sous le déjà utilisé retiré,
+restant non recalculé, arrondi retiré, conversion g→kg retirée, emballage converti, matière déverrouillée
+— toutes détectées.
+E2E Chromium : hausse 500 g → 1 kg avec 200 g utilisés (restant 0,8 kg), baisse refusée à 100 g, lot neuf
+corrigé de 2 kg en 0,2 kg sur une autre matière ; aucune erreur JS.
+
+## v1549 — Pinceau 🖌️ sur le listing des commandes personnalisées
+Ben : « rajouter un petit logo représentant un pinceau sur le listing des commandes pour les commandes
+comportant une personnalisation ».
+`cmdPersonnalisation(o)` reprend les critères de l'encart de la fiche (v1543) : couleurs (case, quantité,
+détail couleur → parfum) et logo (case, macarons logo, forfait création). `cmdPinceauHtml` ajoute 🖌️ à côté
+du nom du client, infobulle « couleurs », « logo » ou « couleurs + logo », sur les cartes ET les lignes
+repliées (À venir, À encaisser, terminées). L'ancien tag « perso » (case couleurs seulement) est retiré.
+Suite : `v1549-pinceau-personnalisation.test.js` (13 assertions). Mutations : forfait création oublié, détail
+couleur vide compté, pinceau retiré de la carte — toutes détectées.
+
+## v1550 — Coffrets identiques résumés en une ligne dans les commandes
+Ben : « quand j'ai une commande avec une multitude de coffrets identiques, ceux-ci sont détaillés […] je veux une ligne résumée de la commande pour visualiser rapidement l'ensemble et un chevron repliable pour voir chaque ligne et la modifier si besoin ».
+Trois écrans : liste (`cmdResumeLibelles` → « 10 × Coffret 4 »), détail (`cmdView` : bloc résumé + `<details>` « Voir et modifier les N coffrets un par un », ✏️ Modifier → `cmdForm(id,{ouvrirLigne:k})`), formulaire (`drawLines` → `cmdGroupesEdition` → `drawCoffretGroupe`, chevron `cmdGroupeBasculer`). Présentation seule : une ligne par coffret (v1510), état des groupes jamais enregistré. Regroupement `cmdGrouperCoffrets` = même règle que la facture v1511 (prouvé égal sur un jeu mêlé). `dupliquerCoffret` replie désormais aussi l'original (assertion v1510-A amendée).
+Suite : `v1550-coffrets-resumes-commandes.test.js` (41 assertions). Mutations : original non replié, total = 1 ligne au lieu de la somme, coffret ouvert caché dans un groupe fermé, regroupement sans composition répétée → chacune 1 rouge.
+
+## v1551 — Macarons personnalisés dans le récap « Total macarons par parfum sur une période »
+Ben : « la fonction permettant de consulter le nombre de macarons sur une période donnée n'affiche pas encore les macarons personnalisés avec le détail des logos et/ou couleurs ».
+`periodePersoRecap` (PURE) sur les MÊMES commandes que le récap parfums (`inRange` : période + statut), critères `cmdPersonnalisation` (v1549) ; `periodePersoHtml` affiche tuiles couleurs / logo, alerte « quantité non renseignée », couleurs demandées (pastille, parfums associés, nb de commandes, casse fusionnée) et la liste repliable des commandes (→ `cmdView`). Aucune quantité par couleur inventée : la commande n'en enregistre pas. Garde : période sans parfum mais avec personnalisation ne plante plus (`maxQ`).
+Suite : `v1551-recap-periode-personnalises.test.js` (27 assertions). Mutations : couleur comptée 2× dans une commande, casse non fusionnée, sans-quantité non signalée, garde maxQ retirée → toutes rouges.
+
+## v1552 — Quantité par couleur dans la personnalisation
+Ben : « Oui je veux une quantité par couleur si possible » (suite de v1551).
+Champ « Qté » en tête de chaque ligne couleur → parfum (facultatif) → `persoCouleurs[i].qte`. Le total facturé (`f_persoNb`) suit la somme tant qu'il est vide ou égal (`persoTotalSuitSomme`) ; tapé autrement il n'est jamais écrasé, bandeau `persoCoulSommeHtml` + « Mettre le total à N ». Lu par la fiche (`cmdEncartPersoHtml`, écart signalé), l'encadré des documents (`factPersoBox`, « 30 × »), le récap période (macarons par couleur, « dont N sans qté »). Assertions v1551-D amendées (la quantité par couleur existe désormais, toujours jamais devinée).
+Suite : `v1552-quantite-par-couleur.test.js` (31 assertions). Mutations : total écrasé malgré saisie manuelle, qte non collectée, « sans qté » non compté, règle de suivi toujours vraie → toutes rouges.
+
+## v1553 — Sachets : dupliquer, modifier, résumer comme les coffrets + 1 à 3 macarons sans blocage
+Ben : « Peux-tu me rajouter l'option de dupliquer et modifier les commandes de sachets de macarons ? Cette option est déjà disponible sur les coffrets […] les sachets sont de 1 à 3 macarons, je dois pouvoir choisir moins de 3 macarons sans bloquer sous prétexte que la capacité maximale du format ne soit pas atteinte ».
+Les sachets passent par les MÊMES fonctions que les coffrets (pas de second chemin) : `dupliquerCoffret` (⧉ Dupliquer, copies repliées), `drawSachetRepliee`, `coffretSignature`/`coffretJumeaux` (« appliquer aux sachets identiques », v1547), `cmdGrouperCoffrets` + `drawCoffretGroupe` (ligne résumée + chevron), bloc du détail `cmdView`, `factGrouperCoffrets`/`factGroupeCoffretRows` (« 10 sachets de 3 macarons composés de… » sur devis/factures), libellé liste « Sachet 3 mac. ». Le TYPE entre dans la clé de groupe (jamais un sachet fondu avec un coffret) ; la « taille » d'un sachet est son nombre de macarons (`sachetNbMac`). Compteur : 1, 2 ou 3 = VERT ✓ (`sachetNbValide`), 0 neutre, 4+ rouge ; l'ancien « 2/3 » gris laissait croire qu'il manquait un macaron.
+Assertions v1550-C (« un sachet n'a pas de famille ») et v1550-H (libellé « coffrets un par un ») amendées : comportement voulu par Ben. Bacs à sable v1511/v1550 : + `sachetNbMac`.
+Suite : `v1553-sachets-dupliquer.test.js` (62 assertions). Mutations : duplication coffret seul (7 rouges), regroupement formulaire coffret seul (8), type hors de la clé de groupe (7), compteur « 3 = complet » (2), documents coffret seul (5), validation exigeant 3 (1). Mutation équivalente non détectable : filtre de type dans `coffretJumeaux` (l'empreinte contient déjà le type).

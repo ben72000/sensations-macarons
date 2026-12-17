@@ -74,13 +74,14 @@ async function testMoteur(){
   //    version trop permissive débordait sur l'occurrence suivante et comptait 4 sites pour 3.
   //    Le compte exact importe : c'est lui qui garantit qu'aucun point d'écriture n'est oublié.
   const paiements = [...APP.matchAll(/db\.orders\.update\([^;\n]{0,60}?\{\s*paiements\s*:/g)];
-  check(`C. les 4 points d'écriture de paiement sont trouvés (${paiements.length})`, paiements.length === 4);
+  // [v1536] 5e point : acompteConfirm (nouveau versement saisi avec sa facture d'acompte) — couvert ci-dessous.
+  check(`C. les 6 points d'écriture de paiement sont trouvés (${paiements.length})`, paiements.length === 6);   // [v1546] +1 : facture d'acompte marquée payée
   let couverts = 0;
   paiements.forEach(m=>{
     const amont = APP.slice(Math.max(0, m.index-400), m.index);
     if(/caInvalideCache\(\)/.test(amont)) couverts++;
   });
-  check(`C. …et TOUS invalident le cache (${couverts}/4)`, couverts === paiements.length);
+  check(`C. …et TOUS invalident le cache (${couverts}/${paiements.length})`, couverts === paiements.length);
 }
 
 // ---- D. Le rendu conserve ses garanties d'origine ----

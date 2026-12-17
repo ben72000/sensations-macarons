@@ -53,7 +53,8 @@ function blocAutour(ancre, avant, apres){
 {
   const grille = { logoPaliers:[{jusqua:99,prix:1.00},{jusqua:300,prix:0.80},{jusqua:Infinity,prix:0.70}], forfaitCreation:40 };
   const M = new Function('_grilleOption','money2', `
-    ${extractFunction('logoPrixUnitPour')}
+    ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
     ${extractFunction('logoMontantPour')}
     ${extractFunction('forfaitCreationPour')}
     return { logoMontantPour, forfaitCreationPour };

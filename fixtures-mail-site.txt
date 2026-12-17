@@ -1,0 +1,24 @@
+Nouvelle demande de contact
+Name
+Jeanne Testeuse
+E-mail
+jeanne.test@outlook.fr
+Prestations
+Commander des macarons
+Choix du(des) coffret(s) et des parfums
+Un coffret de 8 macarons :
+
+
+* praliné, pop corn, cannelle noisette et passion chocolat.
+
+
+Un cofffret de 16 macarons :
+
+
+* chocolat lait, nocciolata, caramel beurre salé et coco façon raffaello.
+Choisissez votre date de livraison
+23/12/2026
+Choisissez un créneau de livraison
+18h à 20h
+Address
+12 rue des Tests 72000 Le Mans

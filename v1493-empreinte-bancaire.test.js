@@ -85,7 +85,8 @@ function check(label, cond){ if(cond){ pass++; } else { fail++; failures.push(la
   const lignes = APP.split('\n');
   const manques = [];
   lignes.forEach((x, i) => {
-    if(/acompteMention\s*:/.test(x) && !/cautionMention/.test(x) && !/f_acompteMention/.test(x)) manques.push(i+1);
+    if(/acompteMention\s*:/.test(x) && !/cautionMention/.test(x) && !/f_acompteMention/.test(x)
+        && !/_prepDocPdfMail\(/.test(x)) manques.push(i+1);   // [v1540] options du MESSAGE mail (devis groupé), pas un document enregistré
   });
   check(`E. le drapeau suit l'acompte partout (${manques.join(', ') || 'aucun manque'})`, manques.length === 0);
 }

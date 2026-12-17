@@ -19,7 +19,8 @@ function check(label, cond){ if(cond){ pass++; } else { fail++; failures.push(la
 
 const grille = { logoPaliers:[{jusqua:99,prix:1.00},{jusqua:300,prix:0.80},{jusqua:Infinity,prix:0.70}], forfaitCreation:40 };
 const M = new Function('_grilleOption','money2', `
-  ${extractFunction('logoPrixUnitPour')}
+  ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
   ${extractFunction('logoMontantPour')}
   ${extractFunction('forfaitCreationPour')}
   return { logoPrixUnitPour, logoMontantPour, forfaitCreationPour };
@@ -73,7 +74,8 @@ const M = new Function('_grilleOption','money2', `
 // ---- C. AVANT LE 01/09/2026 : l'option n'existait pas ----
 {
   const M0 = new Function('_grilleOption','money2', `
-    ${extractFunction('logoPrixUnitPour')}
+    ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
     ${extractFunction('logoMontantPour')}
     ${extractFunction('forfaitCreationPour')}
     return { logoMontantPour, forfaitCreationPour };
@@ -107,7 +109,8 @@ const M = new Function('_grilleOption','money2', `
 // ---- E. DEVIS ET FACTURE : la ligne s'affiche (ce que Ben ne voyait pas) ----
 {
   const F = new Function('_grilleOption','money2','euro','esc','qty', `
-    ${extractFunction('logoPrixUnitPour')}
+    ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
     ${extractFunction('logoMontantPour')}
     ${extractFunction('forfaitCreationPour')}
     ${extractFunction('factLogoLignes')}

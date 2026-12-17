@@ -48,7 +48,8 @@ const M = new Function('_CASE_COCHEE', `
   function tarifsSaisie(){ return _CASE_COCHEE ? grilleHistorique() : grilleCourante(); }
   ${extractFunction('_grilleOption')}
   ${extractFunction('persoPrixUnitPour')}
-  ${extractFunction('logoPrixUnitPour')}
+  ${extractFunction('_logoDegressifActif')}
+  ${extractFunction('logoPrixUnitPour')}   // [v1539] + son aiguillage prix de base / dégressif
   ${extractFunction('logoMontantPour')}
   ${extractFunction('forfaitCreationPour')}
   return { TARIF_GRILLES, tarifsPour, tarifsDeLigne, grilleCourante, grilleHistorique, sachetPrixPour, persoPrixUnitPour,

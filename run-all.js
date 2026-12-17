@@ -229,7 +229,25 @@ const SUITES = [
   'v1531-tabbar-recalage.test.js',  // v1531 · barre d'onglets : plus de flottement au milieu de l'écran
   'v1533-premiere-ouverture.test.js',  // v1533 · première ouverture du jour : purge sans relire les sauvegardes, tâches lourdes au repos, code servi du cache après 3 s, installation SW tolérante, mesure du démarrage
   'v1532-base-reveil-reprises.test.js',  // v1532 · base au réveil : reprises espacées, écritures idempotentes rejouées, sonde réelle, panne annoncée, « GLOBAL » + base = important
-  'v1534-impression-ios.test.js'  // v1534 · impression des factures/devis sur iOS : la page principale s'imprime (copie en racine fantôme), plus l'iframe ignorée en silence
+  'v1534-impression-ios.test.js',  // v1534 · impression des factures/devis sur iOS : la page principale s'imprime (copie en racine fantôme), plus l'iframe ignorée en silence
+  'v1535-impression-ios-pdf.test.js',  // v1535 · app installée sur iPhone : iOS ignore print() → facture/devis convertis en PDF A4 et remis à la feuille de partage (Imprimer, Fichiers, Mail)
+  'v1536-facture-acompte.test.js',  // v1536 · facture d'acompte : bouton commande/devis, numérotation légale partagée, citée par la facture finale
+  'v1537-sans-supplement-parfum.test.js',  // v1537 · plus de +3 € par parfum supplémentaire (nouvelles lignes) ; lignes enregistrées avant v1537 inchangées
+  'v1538-commentaire-client.test.js',  // v1538 · commentaire pour le client imprimé sur devis et facture (distinct des notes internes)
+  'v1539-logo-prix-degressif.test.js',  // v1539 · logo : prix de base par défaut, case « prix dégressif » sur demande ; anciens documents inchangés
+  'v1540-devis-groupe-selection.test.js',  // v1540 · devis groupé depuis une sélection : ReferenceError « o is not defined » corrigée, aperçu dans l'app
+  'v1541-devis-depuis-commande.test.js',  // v1541 · « 📄 Devis » sur la fiche commande (la commande reste) + constructeur unique commande → devis
+  'v1542-reductions-documents-groupes.test.js',  // v1542 · réductions en vert sur le devis groupé (sections devis + pied), « totalAffiche » retiré du devis
+  'v1543-fiche-commande-perso.test.js',  // v1543 · encart couleurs / logo / commentaire / notes en haut de la fiche commande
+  'v1544-import-demande-site.test.js',  // v1544 · mail du formulaire du site → fiche client + devis pré-rempli + mail type
+  'v1546-acompte-marquer-payee.test.js',  // v1546 · facture d'acompte « à régler » → marquer payée (commande + mention acquittée)
+  'v1547-coffrets-identiques.test.js',  // v1547 · modifier un coffret → appliquer aux coffrets identiques (tous / sélecteur, 1 par défaut)
+  'v1548-modifier-lot-matiere.test.js',  // v1548 · modifier un lot de matière première (quantité, prix, dates…) — restant = reçu − déjà utilisé
+  'v1549-pinceau-personnalisation.test.js', // v1549 · pinceau 🖌️ sur le listing des commandes personnalisées (couleurs / logo)
+  'v1550-coffrets-resumes-commandes.test.js', // v1550 · coffrets identiques résumés en une ligne + chevron (liste, détail, formulaire)
+  'v1551-recap-periode-personnalises.test.js', // v1551 · récap macarons par période : macarons personnalisés (couleurs / logo) avec détail
+  'v1552-quantite-par-couleur.test.js', // v1552 · quantité par couleur (saisie, total qui suit, fiche, devis/facture, récap période)
+  'v1553-sachets-dupliquer.test.js' // v1553 · sachets dupliqués / modifiés / résumés comme les coffrets + 1 à 3 macarons sans blocage
 ];
 
 let allOk = true;

@@ -50,7 +50,8 @@ const sansLocation = [{ type:'coffret' }];
 {
   check('D. plus aucun appel sans contexte', !/cautionRowHtml\(lignes\)/.test(APP));
   const n = (APP.match(/cautionRowHtml\(lignes, [do]\)/g)||[]).length;
-  check(`D. les 4 documents passent leur contexte (${n})`, n === 4);
+  // [v1536] 5e document : la facture d'acompte (rappel de la commande).
+  check(`D. les 5 documents passent leur contexte (${n})`, n === 5);
   const src = extractFunction('cautionRowHtml');
   check('D. le 2e argument est OPTIONNEL (protège tout chemin oublié)', /function cautionRowHtml\(lignes, ctx\)/.test(src));
   check('D. seul un false explicite masque', /ctx\.cautionMention === false/.test(src));
@@ -70,7 +71,8 @@ const sansLocation = [{ type:'coffret' }];
   const lignes = APP.split('\n');
   const manques = [];
   lignes.forEach((x, i) => {
-    if(/acompteMention\s*:/.test(x) && !/cautionMention/.test(x) && !/f_acompteMention/.test(x)) manques.push(i+1);
+    if(/acompteMention\s*:/.test(x) && !/cautionMention/.test(x) && !/f_acompteMention/.test(x)
+        && !/_prepDocPdfMail\(/.test(x)) manques.push(i+1);   // [v1540] options du MESSAGE mail (devis groupé), pas un document enregistré
   });
   check(`E. le drapeau suit l'acompte PARTOUT (${manques.join(', ') || 'aucun manque'})`, manques.length === 0);
   check('E. il circule sur au moins 7 chemins', (APP.match(/cautionMention/g)||[]).length >= 14);

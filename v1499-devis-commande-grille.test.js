@@ -73,7 +73,11 @@ function check(label, cond){ if(cond){ pass++; } else { fail++; failures.push(la
 
 // ---- B. ② Le chemin retour commande → devis porte les mêmes marqueurs ----
 {
-  const src = extractFunction('cmdToDevisConfirm');
+  // [v1541] Le contenu du devis vient désormais du constructeur UNIQUE _champsDevisDepuisCommande,
+  // que cmdToDevisConfirm étale (...). On vérifie les deux : l'appel, puis le contenu du constructeur.
+  const _appelant = extractFunction('cmdToDevisConfirm');
+  check('B. cmdToDevisConfirm passe par le constructeur unique', /\.\.\._champsDevisDepuisCommande\(o, auj\)/.test(_appelant));
+  const src = extractFunction('_champsDevisDepuisCommande');
   check('B. le devis issu d\'une commande reçoit tarifRef', /tarifRef:\s*o\.tarifRef/.test(src));
   check('B. …et ancienTarif', /ancienTarif:\s*!!o\.ancienTarif/.test(src));
   // Les champs logo y étaient écrits deux fois (copier-coller du correctif v1487).
