@@ -5,7 +5,8 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1553'; // suite : voir tests/v1553-sachets-dupliquer.test.js
+const APP_VERSION = 'v1554'; // suite : voir tests/v1554-collect-heures.test.js
+// [v1554] « COLLECT SUR PLACE » + HEURES DE LIVRAISON / COLLECT AVEC ⚠. Ben : « très important et à faire en priorité, ajoute une option collect sur place pour les gens qui viennent directement récupérer leur commande » et « une fonction permettant de choisir une période donnée et de visualiser les heures de livraison pour chaque commande, avec un petit panneau attention quand aucune donnée n'est indiquée — dans total macarons par parfum sur une période et aux autres endroits pertinents ». Bascule 🚚 Livraison / 🏠 Collect sur place dans le formulaire (commande ET devis), `collectSurPlace` écrit ET relu par les 5 constructeurs (commande, devis, devis→commande, commande→devis, relecture du devis). Collect = pas de trajet (distance et temps à 0 → aucun coût de tournée dans la marge) ; une livraison facturée restante est SIGNALÉE, jamais retirée d'office. Heure + ⚠ « heure ? » (commandes à venir, pas livrées) : récap par période (liste par jour triée par heure, compteur ⚠, adresses manquantes des livraisons), liste des commandes, détail (bouton Compléter), picking, calendrier (heure en tête, triée), copilote, export texte. Documents client : « 🏠 Retrait sur place · le … à … ».
 // [v1553] SACHETS : DUPLIQUER, MODIFIER, RÉSUMER COMME LES COFFRETS + 1 À 3 MACARONS SANS BLOCAGE. Ben : « ajoute l'option de dupliquer et modifier les commandes de sachets de macarons, déjà disponible sur les coffrets ; les sachets sont de 1 à 3 macarons, je dois pouvoir choisir moins de 3 sans bloquer sous prétexte que la capacité maximale n'est pas atteinte ». Les sachets reprennent les MÊMES fonctions que les coffrets (pas une copie) : ⧉ Dupliquer (v1510), carte repliée, « appliquer aux sachets identiques » (v1547), ligne résumée + chevron dans le formulaire et le détail (v1550), une ligne « N sachets de X macarons composés de… » sur devis/factures (v1511), « 10 × Sachet 3 mac. » dans la liste. Le type entre dans la clé de groupe : un sachet n'est jamais fondu avec un coffret ; deux sachets de tailles différentes non plus. Le compteur d'un sachet est VERT dès 1 macaron (3 = plafond, pas cible) ; seuls 0 et 4+ sont refusés à l'enregistrement.
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
@@ -1367,7 +1368,7 @@ const VALIDE_SCHEMAS = {
     champs: { date:'dateJ', statut:'chaineNonVide', clientId:'idRef', montant:'nombreFini',
               lignes:'tableau', paiements:'tableau', remiseGlobale:'nombreFini', remiseGlobaleEur:'nombreFini',
               fraisLivraison:'nombreFini', distanceKm:'nombreFini', tempsLivraisonMin:'nombreFini',
-              persoMacarons:'nombreFini', dateEvenement:'chaine', heureLivraison:'chaine',
+              persoMacarons:'nombreFini', dateEvenement:'chaine', heureLivraison:'chaine', collectSurPlace:'booleen',
               commandeMereId:'idRef', mereEnAttente:'booleen' },
     alertes: { montant:{ min:0 } }
   },
@@ -13160,6 +13161,7 @@ async function docConvertToOrder(id){
   const o={
     clientId:d.clientId, date:d.date||auj,
     heureLivraison:d.heureLivraison||'', lieuLivraison:d.lieuLivraison||'', dateEvenement:d.dateEvenement||'', dateEvtReel:d.dateEvtReel||'',
+    collectSurPlace:!!d.collectSurPlace,   // [v1554] devis → commande : le mode de remise suit
     // Livraison (transport) + sacs : repris du devis pour ne pas les ressaisir.
     distanceKm:d.distanceKm||0, prixCarburant:d.prixCarburant||0,
     tempsLivraisonMin:d.tempsLivraisonMin||0, consoVehicule:(d.consoVehicule!=null?d.consoVehicule:null),
@@ -13248,6 +13250,7 @@ function _champsDevisDepuisCommande(o, auj){
   return {
     clientId:o.clientId||0,
     heureLivraison:o.heureLivraison||'', lieuLivraison:o.lieuLivraison||'', dateEvenement:o.dateEvenement||'', dateEvtReel:o.dateEvtReel||'',
+    collectSurPlace:!!o.collectSurPlace,   // [v1554]
     distanceKm:o.distanceKm||0, prixCarburant:o.prixCarburant||0,
     tempsLivraisonMin:o.tempsLivraisonMin||0, consoVehicule:(o.consoVehicule!=null?o.consoVehicule:null),
     fraisLivraison:o.fraisLivraison||0, sacMatId:o.sacMatId||0, sacNb:o.sacNb||0,
@@ -15743,7 +15746,7 @@ function pickOrderCard(o, nom, prods, recipes){
   }).join('');
   return `<div class="pick-order-card${ready?' ready':''}">
     <div class="pick-order-head">
-      <h3>${esc(nom)}${o.heureLivraison?` <span style="font-size:.8rem;color:#9a8a82;font-weight:400">${esc(o.heureLivraison)}</span>`:''}</h3>
+      <h3>${esc(nom)}${(()=>{ const b=cmdHeureBadgeHtml(o); return b?` <span style="font-size:.8rem;color:#9a8a82;font-weight:400">${b}</span>`:''; })()}</h3>
       <span class="tag ${ready?'done':'todo'}">${ready?'✓ Prête':doneLines+'/'+totalLines}</span>
     </div>
     <div class="pick-progress"><span style="width:${pct}%"></span></div>
@@ -22509,6 +22512,115 @@ function cmdPeriodToggle(){
 }
 // Date retenue pour le filtre : date d'événement si présente, sinon date de commande.
 function _orderRefDate(o){ return o.dateEvenement || o.date || ''; }
+// ════════════════════════════════════════════════════════════════════════
+// [v1554] « COLLECT SUR PLACE » + HEURES DE LIVRAISON / COLLECT VISIBLES, AVEC ⚠ QUAND ELLES MANQUENT.
+// Ben : « ajoute une option "collect sur place" pour les gens qui viennent directement récupérer leur
+// commande » (priorité) et « une fonction permettant de choisir une période donnée et de visualiser les heures
+// de livraison pour chaque commande, avec un petit panneau attention quand aucune donnée n'est indiquée ».
+// • `collectSurPlace` (booléen) sur la commande / le devis. Absent = livraison : toutes les commandes déjà
+//   enregistrées restent des livraisons, rien à migrer.
+// • L'HEURE reste `heureLivraison` (un seul champ pour livraison OU collect) : le rétroplanning, le picking et le
+//   copilote la lisent déjà comme heure limite — une collecte à 14 h impose la même échéance qu'une livraison.
+// • Collect : pas de trajet (distance et temps remis à 0 à l'enregistrement → aucun coût de tournée imputé à
+//   la marge). Une ligne « Livraison » facturée n'est JAMAIS retirée d'office (c'est de l'argent) : on la signale.
+// • ⚠ « heure non indiquée » : seulement pour une commande pas encore livrée (une commande livrée n'a plus
+//   d'heure à prévoir). ⚠ « adresse non indiquée » : seulement pour une livraison (un collect n'a pas d'adresse).
+function cmdEstCollect(o){ return !!(o && o.collectSurPlace); }
+function cmdModeRemise(o){
+  return cmdEstCollect(o) ? { icone:'🏠', libelle:'Collect sur place', court:'Collect', heureDe:'de collect' }
+                          : { icone:'🚚', libelle:'Livraison', court:'Livraison', heureDe:'de livraison' };
+}
+// « 9:5 », « 09:05:00 », « 9h05 » → « 09:05 » ; tout le reste → '' (heure absente ou illisible).
+function cmdHeureNorm(h){
+  const m = String(h==null?'':h).trim().match(/^(\d{1,2})\s*[:hH]\s*(\d{1,2})/);
+  if(!m) return '';
+  const hh = +m[1], mm = +m[2];
+  if(!(hh>=0 && hh<=23 && mm>=0 && mm<=59)) return '';
+  return String(hh).padStart(2,'0') + ':' + String(mm).padStart(2,'0');
+}
+function _cmdEstLivree(o){ return !!o && (typeof normStatus==='function' ? normStatus(o.statut) : o.statut)==='Livrée'; }
+// La commande est encore À VENIR : pas livrée, et sa date de livraison/collect n'est pas passée. Une vieille
+// commande jamais passée en « Livrée » ne doit pas allumer d'alerte : il n'y a plus d'heure à prévoir.
+function _cmdAVenir(o, auj){
+  if(!o || _cmdEstLivree(o)) return false;
+  const d = String(_orderRefDate(o)||'').slice(0,10);
+  const t = auj || (typeof today==='function' ? today() : '');
+  return !d || !t || d >= t;
+}
+// L'heure manque ET elle sert encore.
+function cmdHeureManque(o, auj){ return !!o && !cmdHeureNorm(o.heureLivraison) && _cmdAVenir(o, auj); }
+// Livraison sans adresse, encore à venir.
+function cmdLieuManque(o, auj){ return !!o && !cmdEstCollect(o) && !String(o.lieuLivraison||'').trim() && _cmdAVenir(o, auj); }
+// Petit libellé « 🏠 Collect 14:30 » / « 🚚 14:30 » / « ⚠ heure ? » pour les listes (HTML).
+function cmdHeureBadgeHtml(o){
+  const m = cmdModeRemise(o), h = cmdHeureNorm(o && o.heureLivraison);
+  const mode = cmdEstCollect(o) ? `${m.icone} Collect` : m.icone;
+  if(h) return `${mode} ${h}`;
+  if(cmdHeureManque(o)) return `${mode} <span style="color:#b3261e;font-weight:600" title="Heure ${m.heureDe} non indiquée">⚠ heure ?</span>`;
+  return cmdEstCollect(o) ? mode : '';
+}
+// RÉCAP DES HEURES SUR UNE PÉRIODE (PURE) : jours triés, commandes triées par heure (sans heure à la fin).
+function periodeHorairesRecap(orders, auj){
+  const items = (orders||[]).filter(Boolean).map(o=>{
+    const heure = cmdHeureNorm(o.heureLivraison), collect = cmdEstCollect(o), livree = _cmdEstLivree(o);
+    return { o, date: String(_orderRefDate(o)||'').slice(0,10), heure, collect, livree,
+             alerteHeure: cmdHeureManque(o, auj), alerteLieu: cmdLieuManque(o, auj) };
+  });
+  items.sort((a,b)=> a.date.localeCompare(b.date) || ((a.heure?0:1)-(b.heure?0:1)) || a.heure.localeCompare(b.heure) || ((+a.o.id||0)-(+b.o.id||0)));
+  const jours = [];
+  items.forEach(x=>{ const j = jours[jours.length-1]; if(j && j.date===x.date) j.items.push(x); else jours.push({ date:x.date, items:[x] }); });
+  return { jours, nb: items.length,
+           nbSansHeure: items.filter(x=>x.alerteHeure).length,
+           nbSansLieu: items.filter(x=>x.alerteLieu).length,
+           nbCollect: items.filter(x=>x.collect).length };
+}
+function periodeHorairesHtml(R, clientsById){
+  if(!R || !R.nb) return '';
+  const cli = o => { const c = (clientsById||{})[o.clientId]; return c ? (c.nom||'') : 'Client de passage'; };
+  const alerte = R.nbSansHeure
+    ? `<div style="background:#fdf2f1;border:1px solid #e8b4ae;border-radius:10px;padding:8px 10px;margin:6px 0;font-size:.84rem;color:#b3261e">⚠ <b>${R.nbSansHeure} commande${R.nbSansHeure>1?'s':''} sans heure</b> de livraison ou de collect — touche-la pour la compléter.</div>`
+    : `<div style="font-size:.8rem;color:#2e7d32;margin:4px 0">✓ Toutes les commandes à venir ont une heure.</div>`;
+  const alerteLieu = R.nbSansLieu
+    ? `<div style="background:#fff7e6;border:1px solid #e9c27a;border-radius:10px;padding:6px 10px;margin:4px 0;font-size:.8rem;color:#8a5a12">⚠ ${R.nbSansLieu} livraison${R.nbSansLieu>1?'s':''} sans adresse.</div>` : '';
+  const jours = R.jours.map(j=>`
+    <div style="font-size:.78rem;color:#7a6a60;font-weight:600;margin:10px 0 4px;text-transform:capitalize">${j.date ? esc(fmtDate(j.date)) : 'Sans date'}</div>
+    ${j.items.map(x=>{
+      const m = cmdModeRemise(x.o);
+      const h = x.heure ? `<b style="color:var(--bordeaux);font-size:1rem;min-width:46px">${x.heure}</b>`
+        : (x.alerteHeure ? `<b style="color:#b3261e;min-width:46px" title="Heure non indiquée">⚠ ?</b>` : `<span style="color:#9a8a82;min-width:46px">—</span>`);
+      const ou = x.collect ? `${m.icone} Collect sur place`
+        : `${m.icone} ${String(x.o.lieuLivraison||'').trim() ? esc(String(x.o.lieuLivraison).trim()) : (x.alerteLieu ? '<span style="color:#8a5a12">⚠ adresse non indiquée</span>' : 'Livraison')}`;
+      return `<div class="sum-box" style="cursor:pointer;align-items:center;gap:10px;${x.livree?'opacity:.6;':''}${x.alerteHeure?'border:1px solid #e8b4ae;background:#fdf6f5;':''}" onclick="cmdView(${+x.o.id})">
+        ${h}
+        <span style="flex:1;min-width:0"><span style="display:block;font-weight:600;color:#5a4a42">${esc(cli(x.o))}${x.livree?' <span style="font-weight:400;color:#9a8a82">· livrée</span>':''}</span>
+          <span style="display:block;font-size:.78rem;color:#7a6a60;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ou}${x.alerteHeure?' · <span style="color:#b3261e">heure non indiquée</span>':''}</span></span>
+        <span style="color:#9a8a82">›</span></div>`;
+    }).join('')}`).join('');
+  return `<div style="border-top:2px solid #e8dccd;margin-top:14px;padding-top:8px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:.95rem">🕐 Heures de livraison et de collect</b>
+      <span style="font-size:.78rem;color:#7a6a60">${R.nb} commande${R.nb>1?'s':''}${R.nbCollect?` · 🏠 ${R.nbCollect} collect`:''}</span></div>
+    ${alerte}${alerteLieu}${jours}</div>`;
+}
+// Formulaire : bascule Livraison / Collect sur place.
+function cmdSetCollect(on){
+  const cb = document.getElementById('f_collect'); if(cb) cb.checked = !!on;
+  const bL = document.getElementById('f_modeLiv'), bC = document.getElementById('f_modeCol');
+  if(bL) bL.className = 'btn sm ' + (on ? 'ghost' : 'gold');
+  if(bC) bC.className = 'btn sm ' + (on ? 'gold' : 'ghost');
+  const lbl = document.getElementById('f_heureLbl'); if(lbl) lbl.textContent = on ? 'Heure de collect' : 'Heure de livraison';
+  const liv = document.getElementById('livBlock'); if(liv) liv.style.display = on ? 'none' : '';
+  cmdCollectNote();
+}
+// Collect choisi mais une livraison encore facturée : on le DIT, on ne la retire pas (argent).
+function cmdCollectNote(){
+  const z = document.getElementById('cmdCollectNote'); if(!z) return;
+  const on = !!(document.getElementById('f_collect')||{}).checked;
+  if(!on){ z.innerHTML = ''; return; }
+  const ligneLiv = (typeof cmdLines!=='undefined' && Array.isArray(cmdLines)) && cmdLines.some(l=>typeof estLigneLivraison==='function' && estLigneLivraison(l) && (+l.montantHT||0)>0);
+  const mt = document.getElementById('f_mt'), frais = mt && mt.dataset.fraisLivraison ? +mt.dataset.fraisLivraison : 0;
+  z.innerHTML = `<p class="note" style="margin:6px 0 0">🏠 Le client vient chercher sa commande : pas de trajet ni d'adresse. L'heure ci-dessous est l'heure de collect.</p>`
+    + ((ligneLiv || frais>0) ? `<p class="note" style="margin:4px 0 0;color:#b3261e">⚠ Cette commande facture encore une livraison${frais>0?` (${euro(frais)})`:''} : retire-la si elle n'a plus lieu d'être.</p>` : '');
+}
 async function cmdPeriodCompute(){
   const d1 = (document.getElementById('cmdPeriodFrom')||{}).value || '';
   const d2 = (document.getElementById('cmdPeriodTo')||{}).value || '';
@@ -22536,10 +22648,12 @@ async function cmdPeriodCompute(){
   // [v1551] Personnalisations (couleurs / logo) des mêmes commandes : même période, même statut.
   const _cliById = {}; try{ (await db.clients.toArray()).forEach(c=>{ _cliById[c.id]=c; }); }catch(e){}
   const persoHtml = periodePersoHtml(periodePersoRecap(inRange), _cliById);
+  // [v1554] Heures de livraison / collect des MÊMES commandes, avec ⚠ quand l'heure (ou l'adresse) manque.
+  const horairesHtml = periodeHorairesHtml(periodeHorairesRecap(inRange), _cliById);
   // libellé période lisible
   const fmtP = s => s ? fmtDate(s) : '…';
   const periodeLbl = `${fmtP(d1)} → ${fmtP(d2)}`;
-  if(!lignes.length && !persoHtml){
+  if(!lignes.length && !persoHtml && !horairesHtml){
     res.innerHTML = `<p class="note" style="margin-top:8px">Aucun macaron commandé sur cette période (${esc(periodeLbl)})${stFilter!=='tous'?` au statut « ${esc(stFilter)} »`:''}.</p>`;
     res.dataset.done='1'; return;
   }
@@ -22560,9 +22674,10 @@ async function cmdPeriodCompute(){
       <span style="font-size:.82rem;color:#7a6a60">${esc(periodeLbl)}${stFilter!=='tous'?` · ${esc(stFilter)}`:''}</span>
       <span style="font-size:.82rem;color:#7a6a60">${nbCmd} commande(s)</span>
     </div>
-    ${rows}
+    ${rows||'<p class="note" style="margin:6px 0">Aucun macaron sur ces commandes.</p>'}
     <div style="display:flex;justify-content:space-between;border-top:2px solid #e8dccd;margin-top:8px;padding-top:6px">
       <b>Total macarons</b><b style="color:var(--bordeaux);font-size:1.05rem">${qty(totalMac)}</b></div>
+    ${horairesHtml}
     ${persoHtml}`;
   res.dataset.done='1';
 }
@@ -22768,7 +22883,7 @@ async function renderCmd(){
            <option value="Terminée">Terminées (prêtes, pas livrées)</option>
            <option value="Livrée">Livrées</option>
          </select></div>
-       <p class="note">Filtre sur la date d'événement/livraison. Compte les macarons commandés par parfum.</p>
+       <p class="note">Filtre sur la date d'événement/livraison. Compte les macarons commandés par parfum et liste les heures de livraison / collect (⚠ quand l'heure manque).</p>
        <div id="cmdPeriodResult"></div>
      </div>
    </div>
@@ -22904,7 +23019,7 @@ function _cmdRow(row, grp){
     : `<button class="cmd-pill pay-due" onclick="markPaid(${o.id})" title="Encaisser le solde">● En attente${solde>0?' ('+euro(solde)+')':''}</button>`;
 
   const clientNom = o.clientId ? nameP(_cmdClName(o.clientId)) : '—';
-  const adresse = o.lieuLivraison ? nameP(o.lieuLivraison) : '';
+  const adresse = (o.lieuLivraison && !cmdEstCollect(o)) ? nameP(o.lieuLivraison) : '';   // [v1554] un collect n'a pas d'adresse à afficher
 
   // [🥉 PRODUISIBILITÉ] Badge indiquant si la commande est couvrable par le stock actuel.
   // Indication sur le stock total (pas de réservation entre commandes).
@@ -22923,7 +23038,7 @@ function _cmdRow(row, grp){
     <div class="cmd-card-head">
       <div class="cmd-client">
         <b>${clientNom}</b>${cmdPinceauHtml(o)}${o.clientId?` <span class="jump-arrow" onclick="clientPopup(${o.clientId})" title="Fiche client">→</span>`:''}
-        <div class="cmd-meta">${fmtDate(o.date)}${o.heureLivraison?' · '+esc(o.heureLivraison):''}</div>
+        <div class="cmd-meta">${fmtDate(o.date)}${(()=>{ const b=cmdHeureBadgeHtml(o); return b?' · '+b:''; })()}</div>
         ${adresse?`<div class="cmd-meta">📍 ${adresse}</div>`:''}
       </div>
       <input type="checkbox" class="cmd-check" ${checked} onclick="cmdToggleOne(${o.id},this.checked)" title="Sélectionner">
@@ -23613,7 +23728,7 @@ async function cmdView(id){
   const _fillesDeCetteCmd = commandesFillesDe(o.id, _ordersTous);
   const _reliquatSiMere = _fillesDeCetteCmd.length ? reliquatCommandeMere(o, _ordersTous) : null;
   openModal(`${retourBoutonHtml()}<h3>Détail commande</h3>
-    <p style="margin-bottom:10px"><b>${cl?`<span class="link-name" onclick="closeModal();clientFiche(${cl.id})">${esc(cl.nom)}</span>`:'—'}</b> · ${fmtDate(o.date)}${o.heureLivraison?' · '+esc(o.heureLivraison):''}</p>
+    <p style="margin-bottom:10px"><b>${cl?`<span class="link-name" onclick="closeModal();clientFiche(${cl.id})">${esc(cl.nom)}</span>`:'—'}</b> · ${fmtDate(o.date)}${(()=>{ const b=cmdHeureBadgeHtml(o); return b?' · '+b:''; })()}</p>
     ${(function(){
       // Encart paiement EN HAUT, bien visible : statut + date(s) et moyen(s) au premier coup d'œil.
       const st=orderPayStatus(o), solde=orderBalance(o), enc=orderPaid(o);
@@ -23662,7 +23777,9 @@ async function cmdView(id){
       ${_fillesDeCetteCmd.map(f=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:#fff;border:1px solid #eadfd4;border-radius:8px;margin-bottom:4px;font-size:.86rem">
         <span class="link-name" onclick="closeModal();cmdView(${f.id})">#${f.id} · retiré le ${fmtDate(f.date)}</span><b>${euro(+f.montant||0)}</b></div>`).join('')}
     </div>` : ''}
-    ${o.lieuLivraison?`<div class="sum-box"><span>📍 Livraison</span><b>${esc(o.lieuLivraison)}</b></div>`:''}
+    ${cmdEstCollect(o)
+      ? `<div class="sum-box"><span>🏠 Collect sur place</span><b>${cmdHeureNorm(o.heureLivraison)||'<span style="color:#b3261e">⚠ heure non indiquée</span>'}</b></div>`
+      : `${o.lieuLivraison?`<div class="sum-box"><span>📍 Livraison</span><b>${esc(o.lieuLivraison)}</b></div>`:''}${cmdHeureManque(o)?`<div class="sum-box" style="background:#fdf2f1;color:#b3261e"><span>⚠ Heure de livraison non indiquée</span><b><button class="btn ghost sm" onclick="cmdForm(${o.id})">Compléter</button></b></div>`:''}`}
     ${blocks||'<p class="note">Aucun produit.</p>'}
     ${cmdALocation(lignes)?`<div class="sum-box" style="margin-top:8px;background:#faf7f2;color:#8a7a72;font-size:.82rem"><span>🔖 Empreinte bancaire <span style="font-size:.74rem">(location)</span></span><b>${euro(CAUTION_CHEQUE)} — le jour de la livraison</b></div>`:''}
     ${+o.remiseGlobale>0?`<div class="sum-box"><span>${o.remiseTarifPro?'Remise tarif pro':'Remise globale'}</span><b>−${o.remiseGlobale}%${(o.remiseGlobaleEur!=null&&+o.remiseGlobaleEur>0)?` (−${euro(money2(+o.remiseGlobaleEur))})`:''}</b></div>`:''}
@@ -24160,7 +24277,9 @@ async function cmdForm(id, opts){
   if(_cmdDevisMode && _cmdDevisId){
     const dv = await db.documents.get(_cmdDevisId);
     o = dv ? {clientId:dv.clientId, date:dv.date, lignes:dv.lignes||[], remiseGlobale:dv.remiseGlobale||0, remiseGlobaleEur:(dv.remiseGlobaleEur!=null?+dv.remiseGlobaleEur:null),
-              heureLivraison:dv.heureLivraison||'', lieuLivraison:dv.lieuLivraison||'', dateEvenement:dv.dateEvenement||'', dateEvtReel:dv.dateEvtReel||'', notes:dv.notes||'',
+              heureLivraison:dv.heureLivraison||'', lieuLivraison:dv.lieuLivraison||'', dateEvenement:dv.dateEvenement||'', dateEvtReel:dv.dateEvtReel||'',
+              notes:dv.notes||'',
+              collectSurPlace:!!dv.collectSurPlace,   // [v1554] écrit ET relu (leçon v1488)
               distanceKm:dv.distanceKm||0, prixCarburant:dv.prixCarburant||0,
               tempsLivraisonMin:dv.tempsLivraisonMin||0, consoVehicule:(dv.consoVehicule!=null?dv.consoVehicule:null),
               fraisLivraison:dv.fraisLivraison||0, sacMatId:dv.sacMatId||0, sacNb:dv.sacNb||0,
@@ -24246,7 +24365,15 @@ async function cmdForm(id, opts){
         puis enregistrer une telle commande ne la retarife donc pas. Nouvelle commande : décoché. -->
    <input type="checkbox" id="f_ancienTarif" hidden ${(o.ancienTarif || (o.id && !o.tarifRef && !o.grilleId))?'checked':''}>
    <input type="hidden" id="f_grilleId" value="${esc(o.grilleId || (o.tarifRef ? 'sept2026' : grilleCourante().id))}">
-   <div class="field"><label>Heure de livraison <span style="color:#9a8a82;font-weight:400">— pour vérifier les délais (repos ganache, maturation)</span></label><input type="time" id="f_heure" value="${esc(o.heureLivraison||'')}" oninput="cmdSyncHeure(this.value);cmdFeasibilityRecalc()"></div>
+   <div class="field"><label>Remise de la commande</label>
+     <input type="checkbox" id="f_collect" hidden ${o.collectSurPlace?'checked':''}>
+     <div style="display:flex;gap:6px;flex-wrap:wrap">
+       <button type="button" id="f_modeLiv" class="btn sm ${o.collectSurPlace?'ghost':'gold'}" onclick="cmdSetCollect(false)">🚚 Livraison</button>
+       <button type="button" id="f_modeCol" class="btn sm ${o.collectSurPlace?'gold':'ghost'}" onclick="cmdSetCollect(true)">🏠 Collect sur place</button>
+     </div>
+     <div id="cmdCollectNote"></div>
+   </div>
+   <div class="field"><label><span id="f_heureLbl">${o.collectSurPlace?'Heure de collect':'Heure de livraison'}</span> <span style="color:#9a8a82;font-weight:400">— pour vérifier les délais (repos ganache, maturation)</span></label><input type="time" id="f_heure" value="${esc(o.heureLivraison||'')}" oninput="cmdSyncHeure(this.value);cmdFeasibilityRecalc()"></div>
    <div id="feasibility" class="feasibility" style="display:none"></div>
 
    <label style="font-size:.82rem;color:#7a6a62;font-weight:500;display:block;margin-bottom:6px">Produits de la commande</label>
@@ -24279,7 +24406,7 @@ async function cmdForm(id, opts){
      :`<p class="note">Aucun modèle de sac enregistré. Crée-en un dans <b>Matières & emballages</b> (type « 🛍️ Sac ») pour pouvoir l'ajouter ici.</p>`}
    </div>
 
-   <div class="collapse-sec" id="livBlock">
+   <div class="collapse-sec" id="livBlock"${o.collectSurPlace?' style="display:none"':''}>
      <button type="button" class="collapse-head" onclick="toggleLivBlock()">
        <span>🚚 Livraison <span class="collapse-hint">— horaire, adresse, trajet (optionnel)</span></span>
        <span class="collapse-arrow" id="livArrow">▸</span>
@@ -25155,6 +25282,7 @@ function drawLines(){
     it.kind==='groupe' ? drawCoffretGroupe(it) : `<div id="cmdLn_${it.i}">${uneLigne(cmdLines[it.i], it.i)}</div>`
   ).join('');
   cmdRecalc();
+  if(typeof cmdCollectNote==='function') cmdCollectNote();   // [v1554] ligne livraison ajoutée/retirée en mode collect
 }
 
 function drawCoffretLine(ln,i){
@@ -27580,7 +27708,11 @@ async function saveCmd(id){
   const o={
     clientId:+val('f_cl')||0, date:val('f_date'),
     heureLivraison: val('f_heure')||'', lieuLivraison: val('f_lieu')||'', dateEvenement: (val('f_date')||val('f_dateEvenement')||'')   /* [v1481] UNE SEULE DATE */, dateEvtReel: val('f_dateEvtReel')||'',
-    distanceKm: +val('f_distKm')||0, prixCarburant: +val('f_carbu')||0, tempsLivraisonMin: +val('f_tempsLiv')||0,
+    // [v1554] Collect sur place : le client vient chercher → aucun trajet (distance et temps à 0, donc aucun coût
+    // de tournée imputé à la marge). L'adresse saisie reste en base, sans effet, si on rebascule en livraison.
+    collectSurPlace: !!(document.getElementById('f_collect')||{}).checked,
+    distanceKm: (document.getElementById('f_collect')||{}).checked ? 0 : (+val('f_distKm')||0), prixCarburant: +val('f_carbu')||0,
+    tempsLivraisonMin: (document.getElementById('f_collect')||{}).checked ? 0 : (+val('f_tempsLiv')||0),
     fraisLivraison: (function(){ const mt=document.getElementById('f_mt'); return mt&&mt.dataset.fraisLivraison? +mt.dataset.fraisLivraison : 0; })(),
     consoVehicule: val('f_conso')!==''?(+val('f_conso')||0):null,
     lignes, remiseGlobale, remiseGlobaleEur,
@@ -27694,6 +27826,7 @@ async function saveCmd(id){
       lignes:o.lignes,                      // lignes détaillées (coffrets, pyramides, parfums…)
       remiseGlobale:o.remiseGlobale, remiseGlobaleEur:o.remiseGlobaleEur,
       heureLivraison:o.heureLivraison, lieuLivraison:o.lieuLivraison, dateEvenement:o.dateEvenement||'', dateEvtReel:o.dateEvtReel||'',
+      collectSurPlace:!!o.collectSurPlace,   // [v1554]
       // Livraison (transport) : conservés pour les retrouver à la réouverture et au calcul de coût.
       distanceKm:o.distanceKm||0, prixCarburant:o.prixCarburant||0,
       tempsLivraisonMin:o.tempsLivraisonMin||0, consoVehicule:(o.consoVehicule!=null?o.consoVehicule:null),
@@ -53422,7 +53555,7 @@ async function aiQueryProchaineLivraison(){
   const quand = dans==null ? '' : dans===0 ? "aujourd'hui" : dans===1 ? 'demain' : `dans ${dans} jours`;
   const col = dans!=null && dans<=1 ? '#b3261e' : dans!=null && dans<=3 ? '#caa23b' : 'var(--bordeaux)';
   const heure = p.o.heureLivraison ? ` à ${esc(p.o.heureLivraison)}` : '';
-  const lieu  = p.o.lieuLivraison ? `${esc(p.o.lieuLivraison)}` : '';
+  const lieu  = cmdEstCollect(p.o) ? '🏠 collect sur place' : (p.o.lieuLivraison ? `${esc(p.o.lieuLivraison)}` : '');   // [v1554]
   let contenu=''; try{ const ls=orderToLines(p.o); contenu = ls.length ? ls.map(lineLabel).join(' + ') : ''; }catch(e){swallow(e,'aiQueryProchaineLivraison')}
   // Combien d'autres livraisons suivent, pour le contexte.
   const autres = futures.length-1;
@@ -53452,7 +53585,7 @@ async function aiQueryDelivery(params){
                   : dans===1 ? `<span style="color:#b5701a;font-weight:600">demain</span>`
                   : `dans ${dans} j`);
     const heure = o.heureLivraison ? ` à ${esc(o.heureLivraison)}` : '';
-    const lieu = o.lieuLivraison ? ` · ${esc(o.lieuLivraison)}` : '';
+    const lieu = cmdEstCollect(o) ? ' · 🏠 collect sur place' : (o.lieuLivraison ? ` · ${esc(o.lieuLivraison)}` : '');   // [v1554]
     let contenu=''; try{ const ls=orderToLines(o); contenu = ls.length ? ls.map(lineLabel).join(' + ') : ''; }catch(e){swallow(e,'aiQueryDelivery')}
     return `<div class="sum-box" style="flex-direction:column;align-items:stretch;gap:2px">
       <div style="display:flex;justify-content:space-between"><span><b>${fmtDate(ref)}</b>${heure}${lieu}</span><span>${quand}</span></div>
@@ -54477,8 +54610,18 @@ async function calIndispoPeriodeGo(libere){
   toast(n ? (libere ? n+' journée(s) libérée(s) ✓' : n+' journée(s) marquée(s) ✕') : 'Aucun changement');
 }
 
+// [v1554] Dans le calendrier, une commande montre son heure (et 🏠 si c'est un collect) ; ⚠ si l'heure manque
+// et qu'elle est à venir. Lu à l'AFFICHAGE depuis la commande : rien n'est réécrit dans les événements.
+function calCmdPrefixe(o){
+  if(!o) return '';
+  const h = cmdHeureNorm(o.heureLivraison);
+  return (cmdEstCollect(o) ? '🏠 ' : '') + (h ? h+' ' : (cmdHeureManque(o) ? '⚠ ' : ''));
+}
 async function renderCal(){
   const events = await db.events.toArray();
+  const _calOrd = {}; try{ (await db.orders.toArray()).forEach(o=>{ _calOrd[+o.id] = o; }); }catch(e){ swallow(e,'renderCal ordres'); }
+  const _calPref = e => (e && e.type==='cmd' && e.refId!=null) ? calCmdPrefixe(_calOrd[+e.refId]) : '';
+  const _calHeure = e => (e && e.type==='cmd' && e.refId!=null && _calOrd[+e.refId]) ? (cmdHeureNorm(_calOrd[+e.refId].heureLivraison)||'99:99') : '99:99';
   // index de recherche sur TOUS les événements (toutes dates), construit une fois
   _calCache = events.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>{
     const prim = normTxt(e.titre||'');
@@ -54516,7 +54659,7 @@ async function renderCal(){
          const _clic = _calIndispoMode ? ` onclick="calIndispoJour('${_ymd}')" style="cursor:pointer"` : '';
          return `<div class="cal-cell ${isToday?'today':''}${_off?' indispo':''}"${_clic}>
           <div class="cal-num">${d}${_off?' <span style="color:#b3261e;font-weight:800">✕</span>':''}</div>
-          ${evs.map(e=>`<div class="cal-ev ${e.type==='cmd'?'cmd':''}" onclick="event.stopPropagation();evView(${e.id})" title="${esc(e.titre)}">${esc(e.titre)}</div>`).join('')}</div>`;
+          ${evs.slice().sort((a,b)=>_calHeure(a).localeCompare(_calHeure(b))).map(e=>`<div class="cal-ev ${e.type==='cmd'?'cmd':''}" onclick="event.stopPropagation();evView(${e.id})" title="${esc(_calPref(e)+e.titre)}">${esc(_calPref(e)+e.titre)}</div>`).join('')}</div>`;
        }).join('')}</div>
        <p class="note">Touchez un événement pour voir son détail. Les commandes apparaissent en caramel.
        ${_calIndispoMode?'<br><b style="color:#b3261e">Mode indisponibilité actif</b> — touchez une journée pour la barrer, retouchez pour la libérer.':'<br>Les journées <b style="color:#b3261e">✕ barrées</b> sont vos indisponibilités : aucune commande à y prendre.'}</p>
@@ -62421,8 +62564,16 @@ function factRibAvisCol(e){
 function cmdEventBadge(o){
   const liv = (o.dateEvenement||'').slice(0,10);
   const evt = (o.dateEvtReel||'').slice(0,10);
-  if(!evt || evt===liv) return '';
-  return `<span class="cmd-event">📅 Événement : ${fmtDate(evt)}</span>`;
+  const coll = cmdCollectBadge(o);   // [v1554] même emplacement sur les 5 documents (devis, facture, rappel…)
+  if(!evt || evt===liv) return coll;
+  return `<span class="cmd-event">📅 Événement : ${fmtDate(evt)}</span>` + coll;
+}
+// [v1554] Sur le document client : « 🏠 Retrait sur place · le 18/12/2026 à 14:30 ». Rien pour une livraison
+// (inchangé). Formulation client « retrait » ; dans l'app, Ben parle de « collect ».
+function cmdCollectBadge(o){
+  if(!o || !o.collectSurPlace) return '';
+  const d = String(o.dateEvenement||o.date||'').slice(0,10), h = cmdHeureNorm(o.heureLivraison);
+  return `<span class="cmd-event">🏠 Retrait sur place${d?` · le ${fmtDate(d)}`:''}${h?` à ${h}`:''}</span>`;
 }
 // ════════════════════════════════════════════════════════════════════════════
 // [v1538] COMMENTAIRE POUR LE CLIENT, IMPRIMÉ SUR LE DEVIS ET LA FACTURE.
@@ -63452,7 +63603,9 @@ async function buildOrderText(orderId){
   const L=[];
   L.push('SENSATIONS MACARONS');
   L.push('Commande du '+fmtDate(o.date));
-  if(o.heureLivraison || o.lieuLivraison){
+  if(cmdEstCollect(o)){
+    L.push('Collect sur place'+(o.heureLivraison?' : '+o.heureLivraison:''));   // [v1554]
+  } else if(o.heureLivraison || o.lieuLivraison){
     L.push('Livraison : '+[o.heureLivraison, o.lieuLivraison].filter(Boolean).join(' · '));
   }
   L.push('========================================');
