@@ -5,7 +5,8 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1552'; // suite : voir tests/v1552-quantite-par-couleur.test.js
+const APP_VERSION = 'v1553'; // suite : voir tests/v1553-sachets-dupliquer.test.js
+// [v1553] SACHETS : DUPLIQUER, MODIFIER, RÉSUMER COMME LES COFFRETS + 1 À 3 MACARONS SANS BLOCAGE. Ben : « ajoute l'option de dupliquer et modifier les commandes de sachets de macarons, déjà disponible sur les coffrets ; les sachets sont de 1 à 3 macarons, je dois pouvoir choisir moins de 3 sans bloquer sous prétexte que la capacité maximale n'est pas atteinte ». Les sachets reprennent les MÊMES fonctions que les coffrets (pas une copie) : ⧉ Dupliquer (v1510), carte repliée, « appliquer aux sachets identiques » (v1547), ligne résumée + chevron dans le formulaire et le détail (v1550), une ligne « N sachets de X macarons composés de… » sur devis/factures (v1511), « 10 × Sachet 3 mac. » dans la liste. Le type entre dans la clé de groupe : un sachet n'est jamais fondu avec un coffret ; deux sachets de tailles différentes non plus. Le compteur d'un sachet est VERT dès 1 macaron (3 = plafond, pas cible) ; seuls 0 et 4+ sont refusés à l'enregistrement.
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
 const _BOOT_DEBUT_JS = (()=>{ try{ return (typeof performance!=='undefined' && performance.now) ? Math.round(performance.now()) : null; }catch(_){ return null; } })();
 const APP_MAJ = '« CHEQUE DE CAUTION » DEVIENT « EMPREINTE BANCAIRE ». Ben : « le cheque de caution doit se transformer en empreinte bancaire. Peux-tu changer la mention partout ou apparait cheque de caution ? » ⚠️ CE N ETAIT PAS UN SIMPLE RENOMMAGE : le texte associe decrivait des gestes propres a un CHEQUE — il est « remis », il « n est pas encaisse », il est « restitue ». Une empreinte bancaire se PREND, se DEBITE et s ANNULE. Renommer sans adapter les verbes aurait laisse des clauses incoherentes dans les CGV, un document juridique transmis aux clients. Les VERBES ONT DONC ETE ADAPTES partout : sur la ligne du devis et de la facture (« empreinte prise le jour de la livraison, non debitee, annulee apres retour du materiel »), et dans les trois clauses concernees des CGV — 7.1 (prise a la mise a disposition, non debitee, annulee), 7.2 (aucune empreinte exigee du particulier) et 7.4 (l empreinte pourra etre DEBITEE, et non encaissee). La logique juridique est inchangee : montants dus, complement exigible, surplus restitue, engagement sur l honneur du particulier. LES IDENTIFIANTS DE CODE SONT CONSERVES (CAUTION_CHEQUE, cautionRowHtml, cautionMention) : les renommer toucherait des dizaines de references et des donnees DEJA ENREGISTREES, pour zero gain visible. Seul le texte vu par le client change. Les documents deja emis gardent leur redaction d origine, puisqu ils memorisent leur rendu. Suite v1493 : 27 assertions, dont la verification que le vocabulaire du cheque a bien disparu ; un renommage NAIF (terme change mais verbes conserves) fait rougir 5 assertions. La suite v1492 a suivi le nouveau libelle, son mecanisme etant inchange.';
@@ -5082,6 +5083,18 @@ function eventMinPour(ln){
 // enregistrement — jamais un sachet à 0 ou à 4+ macarons.
 const SACHET_PRIX_MACARON = 2.5;  // € par macaron
 const SACHET_MAX = 3;             // capacité maximale d'un sachet (macarons)
+// [v1553] Ben : « les sachets sont de 1 à 3 macarons. Je dois pouvoir choisir moins de 3 macarons sans
+// bloquer sous prétexte que la capacité maximale n'est pas atteinte ». 3 est un PLAFOND, pas une cible :
+// 1, 2 ou 3 macarons sont tous des sachets COMPLETS (vert ✓). Seuls 0 et 4+ sont refusés.
+const SACHET_MIN = 1;
+// Nombre de macarons d'un sachet, en SAISIE (parfums en objet) comme ENREGISTRÉ (parfums en tableau) (PURE).
+function sachetNbMac(ln){
+  if(!ln) return 0;
+  const p = ln.parfums;
+  const nP = Array.isArray(p) ? p.reduce((a,x)=>a+(+(x&&x.qte)||0),0) : Object.values(p||{}).reduce((a,q)=>a+(+q||0),0);
+  return nP + (+ln.sansParfum||0);
+}
+function sachetNbValide(n){ return n>=SACHET_MIN && n<=SACHET_MAX; }
 // [v1079] PYRAMIDE : location (service) OU vente (marchandise cédée), au choix par ligne.
 //  - location (défaut) : EQUIP_PRICE par pyramide, compté en SERVICE (prestation).
 //  - vente : prix de vente libre (pyraPrixVente), compté en MARCHANDISE, avec coût d'achat (pyraCoutAchat).
@@ -22703,7 +22716,7 @@ async function renderCmd(){
     if(ln.type==='evenement') return `Événement ${ln.evQte||0} mac. +${ln.equip||0} pyr.`;
     if(ln.type==='grand'){ const n=(ln.items||[]).reduce((s,b)=>s+(+b.qte||0),0); return `Grand format ×${n}`; }
     if(ln.type==='vrac'){ const n=(ln.parfums||[]).reduce((s,b)=>s+(+b.qte||0),0); return vracEstLibre(ln) ? `Vrac ×${vracNbPieces(ln)}` : `Vrac ${ln.proMode==='nonpro'?'':(ln.proMode==='prorec'?'pro réc. ':'pro ')}×${n}`; }
-    if(ln.type==='sachet'){ const n=(ln.parfums||[]).reduce((s,b)=>s+(+b.qte||0),0)+(+ln.sansParfum||0); return `Sachet ×${n}`; }
+    if(ln.type==='sachet'){ const n=(ln.parfums||[]).reduce((s,b)=>s+(+b.qte||0),0)+(+ln.sansParfum||0); return `Sachet ${n} mac.`; }   // [v1553] « 10 × Sachet 3 mac. » (et non « 10 × Sachet ×3 »)
     if(ln.type==='don'){ const n=(ln.parfums||[]).reduce((s,b)=>s+(+b.qte||0),0)+(ln.items||[]).reduce((s,b)=>s+(+b.qte||0),0); return `Don ×${n} (offert)`; }
     if(ln.type==='prestation'){
       if(ln.presta==='accompagnement'){ const m=ln.mode==='enligne'?'en ligne':(ln.mode==='presentiel'?'présentiel':''); return `Accompagnement${ln.dureeH?' '+ln.dureeH+'h':''}${m?' ('+m+')':''}`; }
@@ -23561,28 +23574,32 @@ async function cmdView(id){
   // [v1550] COFFRETS IDENTIQUES : UNE LIGNE RÉSUMÉE + CHEVRON. Même regroupement que la facture (v1511) ; chaque
   // coffret reste consultable un par un, avec « ✏️ Modifier » qui ouvre le formulaire directement sur lui.
   const _blocGroupe = g=>{
-    const L = g.idx.map(j=>lignes[j]), n = L.length, taille = +L[0].taille||0;
+    // [v1553] Les sachets identiques se résument aussi : « 10 sachets de 3 macarons ». Un sachet n'a ni
+    // emballage chiffré à part ni « taille » à atteindre (1 à 3 macarons, tous valides).
+    const L = g.idx.map(j=>lignes[j]), n = L.length;
+    const estSachet = L[0].type==='sachet', nm = estSachet ? 'sachet' : 'coffret';
+    const taille = estSachet ? sachetNbMac(L[0]) : (+L[0].taille||0);
     const total = money2(L.reduce((a,l)=>a+lineTotalStored(l),0));
     const pu = money2(lineTotalStored(L[0]));
     const pills = l=>((l.parfums||[]).filter(p=>p.qte>0).map(p=>`<span class="pill">${esc(p.nom)} × ${p.qte}</span>`).join('')
       + ((+l.sansParfum||0)>0 ? `<span class="pill">${+l.sansParfum} sans parfum</span>` : '')) || '<span class="note">Parfums non détaillés.</span>';
     const sous = coffretsSousCompos(L);
-    const compo = sous.map(s=>`<div style="margin-top:6px">${sous.length>1?`<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">${s.n} coffret${s.n>1?'s':''} :</div>`:'<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">Dans chaque coffret :</div>'}${pills(s.ln)}</div>`).join('');
-    const incomplets = L.filter(l=>{ const t=(l.parfums||[]).reduce((a,p)=>a+(+p.qte||0),0)+(+l.sansParfum||0); return t!==(+l.taille||0); }).length;
-    const embs = L.map(l=>coffretEmbInfo(l, _embMats, _embLots, _embRealMap));
+    const compo = sous.map(s=>`<div style="margin-top:6px">${sous.length>1?`<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">${s.n} ${nm}${s.n>1?'s':''} :</div>`:`<div style="font-size:.78rem;color:#6b5b53;margin-bottom:2px">Dans chaque ${nm} :</div>`}${pills(s.ln)}</div>`).join('');
+    const incomplets = estSachet ? 0 : L.filter(l=>{ const t=(l.parfums||[]).reduce((a,p)=>a+(+p.qte||0),0)+(+l.sansParfum||0); return t!==(+l.taille||0); }).length;
+    const embs = estSachet ? [] : L.map(l=>coffretEmbInfo(l, _embMats, _embLots, _embRealMap));
     const embTot = money2(embs.reduce((a,e)=>a+(+e.cout||0),0));
-    const embLab = embs.every(e=>e.label===embs[0].label) ? esc(embs[0].label) : 'variés';
+    const embLab = !embs.length ? '' : (embs.every(e=>e.label===embs[0].label) ? esc(embs[0].label) : 'variés');
     const detail = L.map((l,k)=>`<div style="margin-top:10px;padding-left:10px;border-left:3px solid #e8dcc0">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
-          <span style="font-size:.78rem;color:#9a8a82">Coffret ${k+1}/${n}</span>
+          <span style="font-size:.78rem;color:#9a8a82">${estSachet?'Sachet':'Coffret'} ${k+1}/${n}</span>
           <button class="btn ghost sm" onclick="cmdForm(${id},{ouvrirLigne:${g.idx[k]}})">✏️ Modifier</button>
         </div>${_blocLigne(l)}</div>`).join('');
-    return `<div class="cmd-line"><div class="line-type">${n} coffrets de ${taille} macarons <span class="line-sub">${euro(pu)} l'unité</span></div>
+    return `<div class="cmd-line"><div class="line-type">${n} ${nm}s de ${taille} macaron${taille>1?'s':''} <span class="line-sub">${euro(pu)} l'unité</span></div>
       ${compo}
       ${incomplets?`<p class="note" style="color:var(--red)">⚠ ${incomplets} coffret${incomplets>1?'s':''} sur ${n} ne ${incomplets>1?'contiennent':'contient'} pas ${taille} macarons.</p>`:''}
-      <div class="sum-box" style="font-size:.82rem;color:#8a7a72"><span>📦 Emballage : ${embLab} <span style="color:#9a8a82">(× ${n})</span></span><b>${euro(embTot)}</b></div>
+      ${estSachet ? '' : `<div class="sum-box" style="font-size:.82rem;color:#8a7a72"><span>📦 Emballage : ${embLab} <span style="color:#9a8a82">(× ${n})</span></span><b>${euro(embTot)}</b></div>`}
       <div class="sum-box" style="margin-top:8px"><span>Sous-total <span style="color:#9a8a82;font-weight:400">${n} × ${euro(pu)}</span></span><b>${euro(total)}</b></div>
-      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:.86rem;color:var(--bordeaux);font-weight:600;padding:4px 0">Voir et modifier les ${n} coffrets un par un</summary>${detail}</details>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:.86rem;color:var(--bordeaux);font-weight:600;padding:4px 0">Voir et modifier les ${n} ${nm}s un par un</summary>${detail}</details>
     </div>`;
   };
   const blocks = cmdGrouperCoffrets(lignes, factCoffretFamille, factCoffretCompoCle)
@@ -24826,13 +24843,23 @@ function removeLine(i){ cmdLines.splice(i,1); drawLines(); }
 // `total` = nombre TOTAL de coffrets identiques voulu (x10 → 9 copies ajoutées à l'original).
 // `repli` = état d'AFFICHAGE du formulaire seulement : jamais écrit dans la commande (voir _lineToEdit).
 const CMD_DUP_MAX = 50;
+// [v1553] LES SACHETS SE DUPLIQUENT AUSSI. Ben : « ajoute l'option de dupliquer et modifier les commandes de
+// sachets ; elle est déjà disponible sur les coffrets ». Même fonction, même règle (copies indépendantes,
+// repliées, résumées en une ligne) : un second chemin de duplication finirait par diverger du premier.
+// Un sachet se duplique dès qu'il contient 1 à 3 macarons (jamais « à compléter jusqu'à 3 »).
 function dupliquerCoffret(i, total){
   const ln = cmdLines[i];
   const n = Math.floor(+total);
-  if(!ln || ln.type!=='coffret'){ toast('Seuls les coffrets se dupliquent'); return false; }
-  if(!(n>=2 && n<=CMD_DUP_MAX)){ toast(`Indique le nombre total de coffrets identiques (2 à ${CMD_DUP_MAX})`); return false; }
+  if(!ln || (ln.type!=='coffret' && ln.type!=='sachet')){ toast('Seuls les coffrets et les sachets se dupliquent'); return false; }
+  const estSachet = ln.type==='sachet';
+  const nom = estSachet ? 'sachet' : 'coffret';
+  if(!(n>=2 && n<=CMD_DUP_MAX)){ toast(`Indique le nombre total de ${nom}s identiques (2 à ${CMD_DUP_MAX})`); return false; }
   const aDesParfums = Object.values(ln.parfums||{}).some(q=>+q>0) || (+ln.sansParfum||0)>0;
-  if(!aDesParfums){ toast('Compose d\'abord le coffret (parfums), puis duplique-le'); return false; }
+  if(!aDesParfums){ toast(`Compose d'abord le ${nom} (parfums), puis duplique-le`); return false; }
+  if(estSachet){
+    const nbS = Object.values(ln.parfums||{}).reduce((a,q)=>a+(+q||0),0) + (+ln.sansParfum||0);
+    if(nbS>SACHET_MAX){ toast(`Un sachet contient 1 à ${SACHET_MAX} macarons (${nbS} indiqués) : corrige-le avant de le dupliquer`); return false; }
+  }
   const copies = [];
   for(let k=1;k<n;k++){ const c = JSON.parse(JSON.stringify(ln)); c.repli = true; copies.push(c); }
   cmdLines.splice(i+1, 0, ...copies);
@@ -24840,9 +24867,9 @@ function dupliquerCoffret(i, total){
   // identiques ». Les N coffrets se lisent alors en UNE ligne résumée (voir drawCoffretGroupe) ; le chevron
   // les déplie pour en modifier un. Le groupe repart fermé même s'il avait été déplié avant.
   ln.repli = true;
-  if(typeof _cmdGroupesOuverts!=='undefined' && typeof cmdCoffretFamilleEdition==='function') _cmdGroupesOuverts.delete(cmdCoffretFamilleEdition(ln));
+  if(typeof _cmdGroupesOuverts!=='undefined' && typeof cmdCoffretFamilleEdition==='function') _cmdGroupesOuverts.delete(ln.type+'§'+cmdCoffretFamilleEdition(ln));   // [v1553] clé de groupe = type + famille
   drawLines();
-  toast(`${n} coffrets identiques : ${n-1} copie${n-1>1?'s':''} ajoutée${n-1>1?'s':''} — résumés en une ligne, ▸ pour les voir et les modifier`);
+  toast(`${n} ${nom}s identiques : ${n-1} copie${n-1>1?'s':''} ajoutée${n-1>1?'s':''} — résumés en une ligne, ▸ pour les voir et les modifier`);
   return true;
 }
 function repliLigne(i, etat){
@@ -24868,8 +24895,10 @@ const _coffretAvant = new WeakMap();      // ligne → photo de son état à l'o
 const _coffretChoixNb = new WeakSet();     // lignes dont le sélecteur « combien ? » est déplié
 const COFFRET_SIG_IGNORE = ['repli'];
 // Empreinte du CONTENU d'un coffret (PURE) : clés triées, parfums à 0 retirés, affichage ignoré.
+// [v1553] Les SACHETS ont aussi une empreinte (même mécanisme « appliquer aux identiques » que les coffrets).
+// Le type fait partie de l'empreinte : un sachet n'est jamais le jumeau d'un coffret.
 function coffretSignature(ln){
-  if(!ln || ln.type!=='coffret') return '';
+  if(!ln || (ln.type!=='coffret' && ln.type!=='sachet')) return '';
   const norm = v => {
     if(Array.isArray(v)) return v.map(norm);
     if(v && typeof v==='object'){
@@ -24894,7 +24923,7 @@ function coffretJumeaux(lignes, i, avant){
   const aDesParfums = Object.values(avant.parfums||{}).some(q=>+q>0) || (+avant.sansParfum||0)>0;
   if(!aDesParfums) return [];                // un coffret vide n'a pas de « jumeaux » à suivre
   const apres = [], avantI = [];
-  (lignes||[]).forEach((l, j) => { if(j!==i && l && l.type==='coffret' && coffretSignature(l)===sig) (j>i?apres:avantI).push(j); });
+  (lignes||[]).forEach((l, j) => { if(j!==i && l && l.type===avant.type && coffretSignature(l)===sig) (j>i?apres:avantI).push(j); });
   return apres.concat(avantI.reverse());
 }
 // Recopie le contenu de la ligne i sur `nb - 1` de ses jumeaux (nb = nombre TOTAL de coffrets concernés,
@@ -24919,14 +24948,16 @@ function coffretBandeauJumeaux(ln, i){
   if(!jum.length) return '';
   const total = jum.length + 1;
   const choix = _coffretChoixNb.has(ln);
-  let opts = ''; for(let n=1;n<=total;n++) opts += `<option value="${n}"${n===1?' selected':''}>${n}${n===1?' (ce coffret seulement)':(n===total?' (tous)':'')}</option>`;
+  // [v1553] Même bandeau pour un sachet : seul le nom change.
+  const nm = ln.type==='sachet' ? 'sachet' : 'coffret', s1 = jum.length>1 ? 's' : '';
+  let opts = ''; for(let n=1;n<=total;n++) opts += `<option value="${n}"${n===1?' selected':''}>${n}${n===1?(ln.type==='sachet'?' (ce sachet seulement)':' (ce coffret seulement)'):(n===total?' (tous)':'')}</option>`;
   return `<div class="banner" style="background:#fff7e6;border-color:#e9c27a;margin:10px 0;display:block">
-    <div style="font-size:.88rem;margin-bottom:8px">🔁 <b>${jum.length} autre${jum.length>1?'s':''} coffret${jum.length>1?'s':''} identique${jum.length>1?'s':''}</b> à celui-ci avant ta modification. Appliquer à tous les coffrets identiques ?</div>
+    <div style="font-size:.88rem;margin-bottom:8px">🔁 <b>${jum.length} autre${s1} ${nm}${s1} identique${s1}</b> à celui-ci avant ta modification. Appliquer à tous les ${nm}s identiques ?</div>
     ${choix
       ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
            <label style="font-size:.84rem">Appliquer à</label>
            <select id="cofNb_${i}" style="font-size:1rem;padding:4px 8px">${opts}</select>
-           <span style="font-size:.84rem">coffret(s) sur ${total}</span>
+           <span style="font-size:.84rem">${nm}(s) sur ${total}</span>
            <button type="button" class="btn gold sm" onclick="coffretValiderJumeaux(${i}, document.getElementById('cofNb_${i}').value)">Appliquer</button>
          </div>`
       : `<div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -24946,12 +24977,16 @@ function coffretValiderJumeaux(i, nb){
   _coffretChoixNb.delete(ln);
   for(let k=0;k<n;k++){ const c = cmdLines[jum[k]]; _coffretAvant.set(c, JSON.parse(JSON.stringify(c))); }
   drawLines();
-  toast(n>0 ? `✓ Modification appliquée à ${n+1} coffrets` : '✓ Modification gardée sur ce coffret seulement');
+  const _nm = ln.type==='sachet' ? 'sachet' : 'coffret';
+  toast(n>0 ? `✓ Modification appliquée à ${n+1} ${_nm}s` : `✓ Modification gardée sur ce ${_nm} seulement`);
 }
 // Plusieurs coffrets dans une commande : on les ouvre REPLIÉS (sinon 10 cartes de la hauteur d'un écran).
 function cmdReplierCoffretsSiNombreux(lignes){
   const nb = (lignes||[]).filter(l=>l && l.type==='coffret').length;
   if(nb>=3) lignes.forEach(l=>{ if(l.type==='coffret') l.repli = true; });
+  // [v1553] Même règle pour les sachets, comptés à part (3 sachets ou + → repliés).
+  const nbS = (lignes||[]).filter(l=>l && l.type==='sachet').length;
+  if(nbS>=3) lignes.forEach(l=>{ if(l.type==='sachet') l.repli = true; });
   return lignes;
 }
 // Carte REPLIÉE d'un coffret : l'essentiel d'un coup d'œil (format, prix appliqué, complet ou non, parfums).
@@ -24969,6 +25004,21 @@ function drawCoffretRepliee(ln,i){
   </div>`;
 }
 
+// [v1553] Carte REPLIÉE d'un sachet (même rôle que drawCoffretRepliee). 1, 2 ou 3 macarons = sachet complet ✓ :
+// 3 est un plafond, pas un objectif. Seuls 0 et plus de 3 sont signalés.
+function drawSachetRepliee(ln,i){
+  const pf = Object.entries(ln.parfums||{}).filter(([k,q])=>+q>0);
+  const nb = sachetNbMac(ln);
+  const compo = pf.map(([k,q])=>`${esc(k)}×${q}`).join(', ') + ((+ln.sansParfum||0)>0 ? `${pf.length?' · ':''}${+ln.sansParfum} sans parfum` : '');
+  const pu = lineTotalBase(ln);
+  const etat = sachetNbValide(nb) ? '✓' : (nb>SACHET_MAX ? `⚠ ${nb} macarons, maximum ${SACHET_MAX}` : '⚠ vide');
+  return `<div class="cmd-line" style="padding:10px 14px;cursor:pointer" onclick="repliLigne(${i},false)">
+    <div class="line-head" style="margin-bottom:4px"><span class="line-type">Sachet ${nb} macaron${nb>1?'s':''} <span class="line-sub">${euro(pu)} · ${etat}</span></span><span class="line-del" onclick="event.stopPropagation();removeLine(${i})">✕ retirer</span></div>
+    <div style="font-size:.82rem;color:#6b5b53">${compo||'<i>aucun parfum</i>'}</div>
+    <div style="font-size:.75rem;color:#9a8a82;margin-top:4px">✎ Toucher pour modifier</div>
+  </div>`;
+}
+
 // [v1550] COFFRETS IDENTIQUES RÉSUMÉS EN UNE LIGNE DANS LES COMMANDES.
 // Ben : « quand j'ai une commande avec une multitude de coffrets identiques, ceux-ci sont détaillés. Je n'ai
 // pas besoin de voir l'ensemble des coffrets s'ils sont identiques. Je veux plutôt une ligne résumée de la
@@ -24981,12 +25031,14 @@ function drawCoffretRepliee(ln,i){
 // « 10 coffrets » qui détaille « 9 … / 1 … »). Un groupe prend la place de son PREMIER coffret.
 // `cleFamille(ln)` peut rendre null : la ligne reste alors seule (ex. coffret encore vide dans le formulaire).
 // Renvoie [{kind:'ligne', i} | {kind:'groupe', cle, idx:[indices]}] (PURE).
+// [v1553] Les SACHETS identiques se résument de la même façon. Le TYPE entre dans la clé du groupe
+// (« coffret§… » / « sachet§… ») : un sachet et un coffret ne sont jamais fondus dans la même ligne.
 function cmdGrouperCoffrets(lignes, cleFamille, cleCompo){
   const L = lignes||[];
   const familles = new Map();
+  const cleDe = ln => { if(!ln || (ln.type!=='coffret' && ln.type!=='sachet')) return null; const k = cleFamille(ln); return k==null ? null : ln.type+'§'+k; };
   L.forEach((ln,i)=>{
-    if(!ln || ln.type!=='coffret') return;
-    const k = cleFamille(ln); if(k==null) return;
+    const k = cleDe(ln); if(k==null) return;
     if(!familles.has(k)) familles.set(k, []);
     familles.get(k).push(i);
   });
@@ -24998,10 +25050,8 @@ function cmdGrouperCoffrets(lignes, cleFamille, cleCompo){
   });
   const vus = new Set(), out = [];
   L.forEach((ln,i)=>{
-    if(ln && ln.type==='coffret'){
-      const k = cleFamille(ln);
-      if(k!=null && eligibles.has(k)){ if(!vus.has(k)){ vus.add(k); out.push({kind:'groupe', cle:k, idx:eligibles.get(k)}); } return; }
-    }
+    const k = cleDe(ln);
+    if(k!=null && eligibles.has(k)){ if(!vus.has(k)){ vus.add(k); out.push({kind:'groupe', cle:k, type:ln.type, idx:eligibles.get(k)}); } return; }
     out.push({kind:'ligne', i});
   });
   return out;
@@ -25021,10 +25071,11 @@ function cmdCoffretVersDoc(ln){
 }
 // Famille d'un coffret EN SAISIE : null tant qu'il est vide (rien à résumer, et il doit rester sous les yeux).
 function cmdCoffretFamilleEdition(ln){
-  if(!ln || ln.type!=='coffret') return null;
+  if(!ln || (ln.type!=='coffret' && ln.type!=='sachet')) return null;
   const rempli = Object.values(ln.parfums||{}).some(q=>+q>0) || (+ln.sansParfum||0)>0;
   if(!rempli) return null;
-  return [+ln.taille||0, money2(lineTotalBase(ln)), money2(lineTotal(ln)), ln.remiseType==='euro'?'e':'p', +ln.remisePct||0, +ln.remiseEuro||0].join('|');
+  // [v1553] Sachet : la « taille » est son nombre de macarons (1, 2 ou 3) — un sachet de 2 et un de 3 ne se fondent pas.
+  return [ln.type==='sachet' ? sachetNbMac(ln) : (+ln.taille||0), money2(lineTotalBase(ln)), money2(lineTotal(ln)), ln.remiseType==='euro'?'e':'p', +ln.remisePct||0, +ln.remiseEuro||0].join('|');
 }
 function cmdGroupesEdition(lignes){
   return cmdGrouperCoffrets(lignes, cmdCoffretFamilleEdition, l=>factCoffretCompoCle(cmdCoffretVersDoc(l)));
@@ -25054,27 +25105,34 @@ function _coffretNbSaisi(ln){ return Object.values(ln.parfums||{}).reduce((a,q)=
 function drawCoffretGroupe(g){
   const idx = g.idx, n = idx.length, L = idx.map(j=>cmdLines[j]);
   const ouvert = cmdGroupeEstOuvert(g, cmdLines);
-  const taille = +L[0].taille||0;
+  // [v1553] Un groupe de SACHETS se lit comme un groupe de coffrets : « 10 sachets de 3 macarons ». Sa
+  // « taille » est le nombre de macarons du sachet ; un sachet de 1 ou 2 n'est JAMAIS « incomplet ».
+  const estSachet = L[0].type==='sachet';
+  const nm = estSachet ? 'sachet' : 'coffret';
+  const taille = estSachet ? sachetNbMac(L[0]) : (+L[0].taille||0);
   const total = money2(L.reduce((a,l)=>a+lineTotal(l),0));
   const pu = money2(lineTotal(L[0]));
   const sous = coffretsSousCompos(L.map(cmdCoffretVersDoc));
   const compo = sous.length===1
     ? `<div>${sous[0].phrase ? `composés de ${esc(sous[0].phrase)}` : '<i>composition non détaillée</i>'}</div>`
-    : sous.map(s=>`<div>${s.n} ${s.n>1?'coffrets composés':'coffret composé'} de ${s.phrase?esc(s.phrase):'<i>composition non détaillée</i>'}</div>`).join('');
-  const incomplets = L.filter(l=>_coffretNbSaisi(l)!==(+l.taille||0)).length;
+    : sous.map(s=>`<div>${s.n} ${s.n>1?nm+'s composés':nm+' composé'} de ${s.phrase?esc(s.phrase):'<i>composition non détaillée</i>'}</div>`).join('');
+  const incomplets = estSachet ? 0 : L.filter(l=>_coffretNbSaisi(l)!==(+l.taille||0)).length;
   const alerte = incomplets ? `<div style="font-size:.8rem;color:var(--red);margin-top:4px">⚠ ${incomplets} coffret${incomplets>1?'s':''} incomplet${incomplets>1?'s':''}</div>` : '';
   const tete = `<div class="cmd-line cof-groupe" style="padding:10px 14px;cursor:pointer;border-color:#cdb68a;background:#fffdf8;${ouvert?'margin-bottom:8px':''}" onclick="cmdGroupeBasculer(${idx[0]})">
     <div class="line-head" style="margin-bottom:4px;gap:8px">
-      <span class="line-type"><span style="display:inline-block;width:1.1em;color:#9a7d3a">${ouvert?'▾':'▸'}</span>${n} coffrets de ${taille} macarons</span>
+      <span class="line-type"><span style="display:inline-block;width:1.1em;color:#9a7d3a">${ouvert?'▾':'▸'}</span>${n} ${nm}s de ${taille} macaron${taille>1?'s':''}</span>
       <b style="white-space:nowrap">${euro(total)}</b>
     </div>
     <div style="font-size:.78rem;color:#9a8a82;padding-left:1.1em;margin-bottom:2px">${euro(pu)} l'unité</div>
     <div style="font-size:.82rem;color:#6b5b53;padding-left:1.1em">${compo}</div>
     ${alerte}
-    <div style="font-size:.75rem;color:#9a8a82;margin-top:4px;padding-left:1.1em">${ouvert?'▴ Toucher pour replier':'Toucher pour voir et modifier chaque coffret'}</div>
+    <div style="font-size:.75rem;color:#9a8a82;margin-top:4px;padding-left:1.1em">${ouvert?'▴ Toucher pour replier':`Toucher pour voir et modifier chaque ${nm}`}</div>
   </div>`;
   if(!ouvert) return tete;
-  const detail = idx.map((j,k)=>`<div id="cmdLn_${j}"><div style="font-size:.72rem;color:#9a8a82;margin:0 0 3px 4px">Coffret ${k+1}/${n}</div>${cmdLines[j].repli ? drawCoffretRepliee(cmdLines[j],j) : drawCoffretLine(cmdLines[j],j)}</div>`).join('');
+  const carte = (j)=> estSachet
+    ? (cmdLines[j].repli ? drawSachetRepliee(cmdLines[j],j) : drawSachetLine(cmdLines[j],j))
+    : (cmdLines[j].repli ? drawCoffretRepliee(cmdLines[j],j) : drawCoffretLine(cmdLines[j],j));
+  const detail = idx.map((j,k)=>`<div id="cmdLn_${j}"><div style="font-size:.72rem;color:#9a8a82;margin:0 0 3px 4px">${estSachet?'Sachet':'Coffret'} ${k+1}/${n}</div>${carte(j)}</div>`).join('');
   return tete + `<div class="cof-groupe-detail" style="margin:0 0 12px 8px;padding-left:10px;border-left:3px solid #e8dcc0">${detail}</div>`;
 }
 
@@ -25086,12 +25144,13 @@ function drawLines(){
     if(ln.type==='evenement') return drawEventLine(ln,i);
     if(ln.type==='grand') return drawBigLine(ln,i);
     if(ln.type==='vrac') return drawVracLine(ln,i);
-    if(ln.type==='sachet') return drawSachetLine(ln,i);
+    if(ln.type==='sachet') return ln.repli ? drawSachetRepliee(ln,i) : drawSachetLine(ln,i);   // [v1553]
     if(ln.type==='don') return drawDonLine(ln,i);
     if(ln.type==='prestation') return drawPrestationLine(ln,i);
     return '';
   };
   // [v1550] Les coffrets identiques passent par leur ligne résumée ; tout le reste s'affiche comme avant.
+  // [v1553] Les sachets identiques aussi.
   wrap.innerHTML = cmdGroupesEdition(cmdLines).map(it=>
     it.kind==='groupe' ? drawCoffretGroupe(it) : `<div id="cmdLn_${it.i}">${uneLigne(cmdLines[it.i], it.i)}</div>`
   ).join('');
@@ -26141,6 +26200,8 @@ function setVracSansParfumLive(i,v){ if(!cmdLines[i]) return; const q=Math.max(0
 // le coffret (v1087 : un champ libre, pas un plafond dur, pour ne jamais bloquer la frappe).
 function drawSachetLine(ln,i){
   if(!ln.parfums) ln.parfums={};
+  // [v1553] Photo « avant » pour proposer de répercuter une modification sur les sachets identiques (règle v1547).
+  if(!_coffretAvant.has(ln) || coffretJumeaux(cmdLines, i, ln).length) _coffretAvant.set(ln, JSON.parse(JSON.stringify(ln)));
   // [v1463] Une ligne en cours de saisie n'a pas encore de tarifRef : elle est tarifée avec la
   // grille du JOUR, qui deviendra la sienne à l'enregistrement (date de la commande).
   const _sTarif = ln.tarifRef ? tarifsDeLigne(ln) : tarifsSaisie();
@@ -26158,8 +26219,12 @@ function drawSachetLine(ln,i){
   }).join('');
   const sansParfum = +ln.sansParfum||0;
   const totQ = Object.values(ln.parfums).reduce((s,q)=>s+(+q||0),0) + sansParfum;
-  const rempliCol = totQ===SACHET_MAX ? '#2e7d32' : (totQ>SACHET_MAX ? '#b3261e' : '#7a6a62');
-  const rempliTxt = totQ>SACHET_MAX ? `${totQ}/${SACHET_MAX} — dépasse de ${totQ-SACHET_MAX} !` : `${totQ}/${SACHET_MAX}`;
+  // [v1553] 1, 2 ou 3 macarons = sachet VALIDE (vert ✓). L'ancien compteur « 2/3 » laissait croire qu'il
+  // manquait un macaron : 3 est un plafond, pas un objectif. Seuls 0 (neutre) et 4+ (rouge) se signalent.
+  const _sOk = sachetNbValide(totQ);
+  const rempliCol = _sOk ? '#2e7d32' : (totQ>SACHET_MAX ? '#b3261e' : '#7a6a62');
+  const rempliTxt = totQ>SACHET_MAX ? `${totQ} — maximum ${SACHET_MAX}, retire ${totQ-SACHET_MAX} macaron${totQ-SACHET_MAX>1?'s':''} !`
+    : (totQ>0 ? `${totQ} macaron${totQ>1?'s':''}` : `choisis 1 à ${SACHET_MAX} macarons`);
   const spOn = sansParfum>0;
   let spOpts=''; for(let n=1;n<=SACHET_MAX;n++) spOpts+=`<option value="${n}" ${sansParfum===n?'selected':''}>${n}</option>`;
   const sansParfumRow = `<div onclick="setSachetSansParfum(${i}, ${spOn?0:1})"
@@ -26174,16 +26239,25 @@ function drawSachetLine(ln,i){
   </div>`;
   return `<div class="cmd-line">
     <div class="line-head"><span class="line-type">Sachet <span class="line-sub">1 à ${SACHET_MAX} macarons</span></span><span class="line-del" onclick="removeLine(${i})">✕ retirer</span></div>
-    <p class="note" style="margin:-2px 0 4px">${euro(sachetPrixPour(1,_sTarif))} par macaron</p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 10px;font-size:.82rem">
+      <span style="color:#6b5b53">⧉ Dupliquer :</span>
+      <input type="number" id="dupN_${i}" inputmode="numeric" min="2" max="${CMD_DUP_MAX}" placeholder="10" style="width:64px;padding:4px 6px">
+      <span style="color:#9a8a82">sachets identiques</span>
+      <button type="button" class="btn sm" onclick="dupliquerCoffret(${i}, document.getElementById('dupN_${i}').value)">Dupliquer</button>
+      ${cmdLines.filter(x=>x.type==='sachet').length>=2 ? `<button type="button" class="btn sm" onclick="repliLigne(${i},true)">▴ Replier</button>` : ''}
+      <span style="flex-basis:100%;font-size:.74rem;color:#9a8a82">Crée les copies repliées. Modifie-en une : l'app te proposera de répercuter le changement sur les sachets identiques.</span>
+    </div>
+    <p class="note" style="margin:-2px 0 4px">${euro(sachetPrixPour(1,_sTarif))} par macaron · 1, 2 ou 3 macarons au choix</p>
     <label style="font-size:.78rem;color:#7a6a62">Parfums (quantité)</label>
     <div class="flav-grid">${rows}${extraRows}${sansParfumRow}</div>
     ${sansParfum>0 ? `<p class="note" style="margin:6px 0 2px;color:#9a7d3a">🎯 Les ${sansParfum} macaron${sansParfum>1?'s':''} sans parfum seront à déterminer au démarrage de la production — l'app te le proposera au bon moment, avec le stock réel de ce jour-là.</p>
     ${cmdSpModeBlock(ln,i)}` : ''}
-    <div class="sum-box" style="border:2px solid ${rempliCol};background:${totQ===SACHET_MAX?'#eef6ee':(totQ>SACHET_MAX?'#fdf2f1':'#fbf8f3')}">
+    <div class="sum-box" style="border:2px solid ${rempliCol};background:${_sOk?'#eef6ee':(totQ>SACHET_MAX?'#fdf2f1':'#fbf8f3')}">
       <span>Macarons</span>
-      <b style="color:${rempliCol};font-size:1.1rem">${rempliTxt}${totQ===SACHET_MAX?' ✓':''}</b></div>
+      <b style="color:${rempliCol};font-size:1.1rem">${rempliTxt}${_sOk?' ✓':''}</b></div>
     <div class="sum-box"><span>${totQ} pièce(s)</span><b>${euro(sachetPrixPour(totQ, _sTarif))}</b></div>
     ${lineRemiseRow(ln,i)}
+    ${coffretBandeauJumeaux(ln,i)}
   </div>`;
 }
 function setSachetParfum(i,fi,v){ const f=FLAVORS[fi]; const q=+v||0; if(q>0)cmdLines[i].parfums[f]=q; else delete cmdLines[i].parfums[f]; drawLines(); }
@@ -27442,8 +27516,9 @@ async function saveCmd(id){
     // dans la grille) : on refuse plutôt que de laisser un zéro silencieux. Un don se saisit en « Don ».
     if(ln.type==='coffret' && !(coffretUnitPrice(ln)>0)){ toast(`Coffret de ${ln.taille} macarons : indique son prix`); return; }
     if(ln.type==='sachet'){
+      // [v1553] 1, 2 ou 3 macarons : tous acceptés. Aucune exigence de « remplir » le sachet jusqu'à 3.
       const tot=Object.values(ln.parfums||{}).reduce((s,q)=>s+(+q||0),0) + (+ln.sansParfum||0);
-      if(!tot){ toast('Sachet : indique au moins 1 macaron'); return; }
+      if(!tot){ toast(`Sachet : indique au moins 1 macaron (1 à ${SACHET_MAX})`); return; }
       if(tot>SACHET_MAX){ toast(`Sachet : maximum ${SACHET_MAX} macarons (${tot} indiqués)`); return; }
     }
     if(ln.type==='vrac'){
@@ -62128,7 +62203,8 @@ function factRemiseSubHtml(remEuro){
 // moins une composition s'y répète ; sinon (10 coffrets tous différents) les lignes restent détaillées comme avant.
 function factListeFr(a){ return a.length<=1 ? (a[0]||'') : a.slice(0,-1).join(', ')+' et '+a[a.length-1]; }
 function factCoffretFamille(ln){
-  return [+ln.taille||0, money2(lineTotalBrut(ln)), money2(lineTotalStored(ln)), +ln.remisePct||0].join('|');
+  // [v1553] Sachet : sa « taille » = son nombre de macarons (le type est ajouté par le regroupeur).
+  return [ln.type==='sachet' ? sachetNbMac(ln) : (+ln.taille||0), money2(lineTotalBrut(ln)), money2(lineTotalStored(ln)), +ln.remisePct||0].join('|');
 }
 function factCoffretCompoCle(ln){
   const m = {};
@@ -62153,7 +62229,9 @@ function factCoffretCompoPhrase(ln){
 function factGrouperCoffrets(lignes){
   const L = lignes||[];
   const famille = new Map();
-  L.forEach(ln=>{ if(ln && ln.type==='coffret'){ const k=factCoffretFamille(ln); if(!famille.has(k)) famille.set(k,[]); famille.get(k).push(ln); } });
+  // [v1553] Coffrets ET sachets ; le type entre dans la clé (jamais un sachet fondu avec un coffret).
+  const cle = ln => (ln && (ln.type==='coffret' || ln.type==='sachet')) ? ln.type+'§'+factCoffretFamille(ln) : null;
+  L.forEach(ln=>{ const k=cle(ln); if(k!=null){ if(!famille.has(k)) famille.set(k,[]); famille.get(k).push(ln); } });
   const eligibles = new Map();
   famille.forEach((arr,k)=>{
     if(arr.length<2) return;
@@ -62163,16 +62241,17 @@ function factGrouperCoffrets(lignes){
   });
   const dejaEmis = new Set(), out = [];
   L.forEach(ln=>{
-    if(ln && ln.type==='coffret'){
-      const k = factCoffretFamille(ln);
-      if(eligibles.has(k)){ if(!dejaEmis.has(k)){ dejaEmis.add(k); out.push({kind:'groupe', lignes:eligibles.get(k)}); } return; }
-    }
+    const k = cle(ln);
+    if(k!=null && eligibles.has(k)){ if(!dejaEmis.has(k)){ dejaEmis.add(k); out.push({kind:'groupe', lignes:eligibles.get(k)}); } return; }
     out.push({kind:'ligne', ln});
   });
   return out;
 }
 function factGroupeCoffretRows(g, brut){
-  const arr = g.lignes, n = arr.length, taille = +arr[0].taille||0;
+  const arr = g.lignes, n = arr.length;
+  // [v1553] « 10 sachets de 3 macarons composés de… » : même phrase que les coffrets.
+  const estSachet = arr[0].type==='sachet', nm = estSachet ? 'sachet' : 'coffret';
+  const taille = estSachet ? sachetNbMac(arr[0]) : (+arr[0].taille||0);
   const sous = [], idx = {};
   arr.forEach(l=>{ const k=factCoffretCompoCle(l); if(idx[k]==null){ idx[k]=sous.length; sous.push({ln:l, n:0, rang:sous.length}); } sous[idx[k]].n++; });
   sous.sort((a,b)=> (b.n-a.n) || (a.rang-b.rang));          // la composition la plus fréquente d'abord
@@ -62183,7 +62262,7 @@ function factGroupeCoffretRows(g, brut){
   } else {
     subs = sous.map(s=>{
       const ph = factCoffretCompoPhrase(s.ln);
-      return ph ? `${s.n} ${s.n>1?'coffrets composés':'coffret composé'} de ${ph}` : `${s.n} ${s.n>1?'coffrets':'coffret'} (composition non détaillée)`;
+      return ph ? `${s.n} ${s.n>1?nm+'s composés':nm+' composé'} de ${ph}` : `${s.n} ${s.n>1?nm+'s':nm} (composition non détaillée)`;
     });
   }
   const brutTot = money2(arr.reduce((a,l)=>a+lineTotalBrut(l),0));
@@ -62192,7 +62271,7 @@ function factGroupeCoffretRows(g, brut){
   const remTot  = (!brut && typeof lineRemiseEuro==='function') ? money2(arr.reduce((a,l)=>a+money2(lineRemiseEuro(l)),0)) : 0;
   const montant = brut ? brutTot : netTot;
   const mtPrincipal = remTot>0 ? brutTot : montant;
-  const desc = `<span class="ln-main">${esc(`${n} coffrets de ${taille} macarons`)}</span>` + subs.map(t=>`<span class="ln-sub">${esc(t)}</span>`).join('');
+  const desc = `<span class="ln-main">${esc(`${n} ${nm}s de ${taille} macaron${taille>1?'s':''}`)}</span>` + subs.map(t=>`<span class="ln-sub">${esc(t)}</span>`).join('');
   return `<tr><td class="desc">${desc}</td><td class="mt">${euro(mtPrincipal)}</td></tr>${factRemiseSubHtml(remTot)}`;
 }
 // [v1530] LIGNE DE LIVRAISON DISTINCTE, AVEC SA RÉDUCTION DÉDIÉE.
