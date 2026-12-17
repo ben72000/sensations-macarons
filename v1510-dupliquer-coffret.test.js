@@ -36,7 +36,9 @@ const modele = () => ({ type: 'coffret', taille: 4, parfums: { Caramel: 2, Framb
 {
   const r = lancer([modele()], 0, 10);
   check('A. x10 → 10 coffrets au total (1 original + 9 copies)', r.ok === true && r.cmdLines.length === 10);
-  check('A. l\'ORIGINAL reste déplié (sans repli)', !r.cmdLines[0].repli);
+  // [v1550] Revu à la demande de Ben (« pas besoin de voir l'ensemble des coffrets s'ils sont identiques ») :
+  // l'original se replie aussi, les N coffrets se lisent en une ligne résumée (voir v1550).
+  check('A. [v1550] l\'original se replie aussi : les N coffrets se lisent en une ligne', r.cmdLines[0].repli === true);
   check('A. toutes les copies sont repliées', r.cmdLines.slice(1).every(c => c.repli === true));
   const sansRepli = c => { const x = JSON.parse(JSON.stringify(c)); delete x.repli; return JSON.stringify(x); };
   check('A. chaque copie est IDENTIQUE à l\'original (format, prix, parfums, remise, emballage)', r.cmdLines.every(c => sansRepli(c) === sansRepli(r.cmdLines[0])));
@@ -129,7 +131,7 @@ for(const [lab, v] of [['1', 1], ['0', 0], ['51', 51], ['négatif', -4], ['vide'
   check('E. le bouton « Replier » n\'apparaît qu\'avec 2 coffrets ou plus', /cmdLines\.filter\(x=>x\.type==='coffret'\)\.length>=2 \? `<button[^`]*repliLigne\(\$\{i\},true\)/.test(ecr));
   check('E. CMD_DUP_MAX = 50 déclarée une fois', (APP.match(/const CMD_DUP_MAX = 50;/g) || []).length === 1);
   // ouverture d'une commande : repli SEULEMENT au chargement frais, pas quand on garde les lignes en cours
-  check('E. à l\'ouverture, les coffrets sont repliés par cmdReplierCoffretsSiNombreux (chargement frais)', /else \{ cmdLines = cmdReplierCoffretsSiNombreux\(orderToEditLines\(o\)\); \}/.test(APP));
+  check('E. à l\'ouverture, les coffrets sont repliés par cmdReplierCoffretsSiNombreux (chargement frais)', /else \{\s*cmdLines = cmdReplierCoffretsSiNombreux\(orderToEditLines\(o\)\);/.test(APP));
   check('E. le chemin « keepLines » (retour après ajout d\'un client) ne replie rien', /if\(opts\.keepLines && Array\.isArray\(cmdLines\)\)\{ \/\* cmdLines déjà en mémoire, on le garde \*\/ \}/.test(APP));
   const src = fn('function cmdReplierCoffretsSiNombreux(lignes){');
   const rep = new Function(src + '\nreturn cmdReplierCoffretsSiNombreux;')();

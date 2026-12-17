@@ -28,9 +28,10 @@ const euro = x => money2(x).toFixed(2).replace('.', ',') + ' €';
 const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // ---------- Chargement des VRAIES fonctions dans un bac à sable ----------
-const noms = ['factRemiseSubHtml','factListeFr','factCoffretFamille','factCoffretCompoCle','factCoffretCompoPhrase','factGrouperCoffrets','factGroupeCoffretRows','factRowsHtml'];
+// [v1553] + sachetNbMac : les sachets identiques se regroupent aussi (leur « taille » = nombre de macarons).
+const noms = ['sachetNbMac','factRemiseSubHtml','factListeFr','factCoffretFamille','factCoffretCompoCle','factCoffretCompoPhrase','factGrouperCoffrets','factGroupeCoffretRows','factRowsHtml'];
 const sources = noms.map(n => fn('function ' + n + '('));
-check('0. les 8 fonctions sont retrouvées dans app.js', sources.every(s => s.length > 60));
+check('0. les 9 fonctions sont retrouvées dans app.js', sources.every(s => s.length > 60));
 // Totaux de ligne : modèle simple et INDÉPENDANT (prix de ligne, supplément de parfums, remise de ligne en %).
 const brutDe = l => money2(+l.pu + (+l.sup || 0));
 const netDe = l => money2(brutDe(l) * (1 - (+l.remisePct || 0) / 100));
@@ -174,8 +175,9 @@ const sansBalises = h => h.replace(/<[^>]+>/g, ' | ').replace(/\s+/g, ' ');
   const src = stripComments(APP);
   check('I. plus aucun `lignes.map(ln=>factLineRows(…))` : tous passent par factRowsHtml', !/lignes\.map\(ln=>factLineRows\(/.test(src));
   const sites = (src.match(/factRowsHtml\(lignes, (false|true)\)/g) || []);
-  check('I. les 4 rendus (devis, devis groupé net, devis groupé brut, facture) appellent factRowsHtml : ' + sites.length, sites.length === 4);
-  check('I. devis (net) · devis groupé (net) · devis groupé (brut) · facture (brut)', sites.filter(s => /false/.test(s)).length === 2 && sites.filter(s => /true/.test(s)).length === 2);
+  // [v1536] 5e rendu : la facture d'acompte (rappel de la commande, brut comme la facture).
+  check('I. les 5 rendus (devis, devis groupé net, devis groupé brut, facture, facture d\'acompte) appellent factRowsHtml : ' + sites.length, sites.length === 5);
+  check('I. devis (net) · devis groupé (net) · devis groupé (brut) · facture (brut) · facture d\'acompte (brut)', sites.filter(s => /false/.test(s)).length === 2 && sites.filter(s => /true/.test(s)).length === 3);
   check('I. la somme des lignes enregistrées n\'est PAS modifiée : les totaux restent calculés sur `lignes`', /lignes\.reduce\(\(s,ln\)=>s\+lineTotalStored\(ln\),0\)/.test(src));
 }
 

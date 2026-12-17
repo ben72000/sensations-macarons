@@ -30,8 +30,8 @@ const iG = APP.indexOf('const TARIF_GRILLES = ['), jG = APP.indexOf('\n];\n', iG
 const srcGrilles = APP.slice(iG, jG);
 check('A. les grilles tarifaires sont retrouvées', srcGrilles.length > 500 && /logoPaliers/.test(srcGrilles));
 const ligne = marker => { const i = APP.indexOf(marker); if(i < 0) return ''; const j = APP.indexOf('\n', i); return APP.slice(i, j); };   // fonctions écrites sur UNE ligne
-const srcFns = [ligne('function grilleCourante(){'), ligne('function grilleHistorique(){'), ...['function tarifsSaisie(){','function _grilleOption(ctx){','function logoPrixUnitPour(nb, ctx){','function logoMontantPour(nb, ctx){','function forfaitCreationPour('].map(m => fn(m))].join('\n');
-check('A. les 7 fonctions de tarification sont retrouvées', srcFns.length > 400 && (srcFns.match(/^function /gm) || []).length === 7);
+const srcFns = [ligne('function grilleCourante(){'), ligne('function grilleHistorique(){'), ...['function tarifsSaisie(){','function _grilleOption(ctx){','function _logoDegressifActif(ctx){','function logoPrixUnitPour(nb, ctx){','function logoMontantPour(nb, ctx){','function forfaitCreationPour('].map(m => fn(m))].join('\n');
+check('A. les 8 fonctions de tarification sont retrouvées (dont _logoDegressifActif, v1539)', srcFns.length > 400 && (srcFns.match(/^function /gm) || []).length === 8);
 function monde(coche){
   const doc = { getElementById: id => (id === 'f_ancienTarif' ? cb : null) };
   const cb = { checked: coche };
