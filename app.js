@@ -5,7 +5,8 @@
 
 // Version de l'app (affichée discrètement sur l'accueil + utilisée par l'assistant).
 // Déclarée tout en haut pour être disponible partout, y compris au premier rendu.
-const APP_VERSION = 'v1554'; // suite : voir tests/v1554-collect-heures.test.js
+const APP_VERSION = 'v1555'; // suite : voir tests/v1555-envoi-indy.test.js
+// [v1555] ENVOYER LES FACTURES À INDY. Ben : « une fonction me permettant de basculer facilement et rapidement mes factures de mon app directement sur Indy ». Indy n'a ni connexion directe ni import en masse : « Importer une facture », une par une, sur ordinateur, à partir d'un PDF qu'il lit. Bouton « 📤 Envoyer à Indy (N) » dans Devis & Factures : PDF de chaque facture validée et facture d'acompte pas encore transférée (moteur PDF v1535), un seul .zip (sans bibliothèque), partagé par la feuille de partage ; noms « 001 - F-… - Client - 45.00 EUR.pdf » (« ACOMPTE » en tête si besoin). Suivi `indyTransfereLe`, posé seulement sur confirmation, annulable depuis la fiche. Factures annulées par avoir et documents sans HTML écartés et signalés.
 // [v1554] « COLLECT SUR PLACE » + HEURES DE LIVRAISON / COLLECT AVEC ⚠. Ben : « très important et à faire en priorité, ajoute une option collect sur place pour les gens qui viennent directement récupérer leur commande » et « une fonction permettant de choisir une période donnée et de visualiser les heures de livraison pour chaque commande, avec un petit panneau attention quand aucune donnée n'est indiquée — dans total macarons par parfum sur une période et aux autres endroits pertinents ». Bascule 🚚 Livraison / 🏠 Collect sur place dans le formulaire (commande ET devis), `collectSurPlace` écrit ET relu par les 5 constructeurs (commande, devis, devis→commande, commande→devis, relecture du devis). Collect = pas de trajet (distance et temps à 0 → aucun coût de tournée dans la marge) ; une livraison facturée restante est SIGNALÉE, jamais retirée d'office. Heure + ⚠ « heure ? » (commandes à venir, pas livrées) : récap par période (liste par jour triée par heure, compteur ⚠, adresses manquantes des livraisons), liste des commandes, détail (bouton Compléter), picking, calendrier (heure en tête, triée), copilote, export texte. Documents client : « 🏠 Retrait sur place · le … à … ».
 // [v1553] SACHETS : DUPLIQUER, MODIFIER, RÉSUMER COMME LES COFFRETS + 1 À 3 MACARONS SANS BLOCAGE. Ben : « ajoute l'option de dupliquer et modifier les commandes de sachets de macarons, déjà disponible sur les coffrets ; les sachets sont de 1 à 3 macarons, je dois pouvoir choisir moins de 3 sans bloquer sous prétexte que la capacité maximale n'est pas atteinte ». Les sachets reprennent les MÊMES fonctions que les coffrets (pas une copie) : ⧉ Dupliquer (v1510), carte repliée, « appliquer aux sachets identiques » (v1547), ligne résumée + chevron dans le formulaire et le détail (v1550), une ligne « N sachets de X macarons composés de… » sur devis/factures (v1511), « 10 × Sachet 3 mac. » dans la liste. Le type entre dans la clé de groupe : un sachet n'est jamais fondu avec un coffret ; deux sachets de tailles différentes non plus. Le compteur d'un sachet est VERT dès 1 macaron (3 = plafond, pas cible) ; seuls 0 et 4+ sont refusés à l'enregistrement.
 // [v1533] Instant où app.js commence à s'exécuter, en ms depuis l'ouverture de la page : couvre le téléchargement ET la lecture du code.
@@ -1448,7 +1449,7 @@ const VALIDE_SCHEMAS = {
   documents: {
     requisCreation: ['type'],                             // devis/facture/avoir/acompte : type toujours posé
     champs: { type:'chaineNonVide', statut:'chaine', numero:'chaine', clientId:'idRef', montant:'nombreFini',
-              lignes:'tableau', orderIds:'tableau', createdAt:'horoMs', acompte:'nombreFini' },
+              lignes:'tableau', orderIds:'tableau', createdAt:'horoMs', acompte:'nombreFini', indyTransfereLe:'chaine' },
     alertes: { type:{ enum:['devis','facture','avoir','acompte'] } }   // [v1536] facture d'acompte
   },
   batches: {
@@ -12833,6 +12834,7 @@ async function renderDocuments(){
   const devis = docs.filter(d=>d.type==='devis');
   const factures = docs.filter(d=>d.type==='facture');
   const acomptesDocs = docs.filter(d=>docEstAcompte(d));   // [v1536]
+  const _indyNb = indySelection(docs).aEnvoyer.length;   // [v1555] factures pas encore passées dans Indy
 
   // --- Répartition actifs / archivés (repliables sous chevron) ---
   const factParOrder = {};
@@ -12861,6 +12863,7 @@ async function renderDocuments(){
       <div style="flex:1" onclick="docOpen(${d.id})">
       <div style="display:flex;align-items:center;gap:9px;margin-bottom:5px">
         <b style="flex:1;color:var(--bordeaux)">${esc(d.numero||d.refInterne||'Brouillon')}</b>
+        ${(indyEstTransferable(d) && d.indyTransfereLe)?'<span class="tag" style="background:#e9e2f2;color:#5a3f78;font-size:.62rem" title="Déjà importée dans Indy">Indy ✓</span>':''}
         <span class="tag" style="background:${docStatutColor(d)};color:#fff;font-size:.66rem">${docStatutLabel(d)}</span>
       </div>
       <div style="display:flex;gap:10px;font-size:.84rem;color:#6a5a52">
@@ -12888,6 +12891,7 @@ async function renderDocuments(){
      <button class="btn ghost" onclick="devisGroupeStart()" title="Récapituler plusieurs devis et/ou commandes dans un seul document">📋 Devis groupé</button>
      <button class="btn ghost" onclick="docAuditPaiementsFantomesUI()" title="Vérifie la cohérence du suivi de règlement des factures validées">🔍 Audit règlements</button>
      <button class="btn ghost" onclick="docAuditAnnulationsUI()" title="Contrôle les factures annulées / recréées, les avoirs et le chiffre d'affaires">↩︎ Contrôle annulations</button>
+     <button class="btn ${_indyNb?'gold':'ghost'}" onclick="indyEnvoiUI()" title="Préparer un .zip des PDF de factures pas encore importées dans Indy">📤 Envoyer à Indy${_indyNb?` (${_indyNb})`:''}</button>
    </div>
    <div id="docSelBar" class="sel-bar" style="display:none">
      <span id="docSelCount">0 sélectionné(s)</span>
@@ -12928,6 +12932,200 @@ async function renderDocuments(){
      ${acomptesDocs.map(docCard).join('')}
    </div>`:''}
   `;
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// [v1555] ENVOYER LES FACTURES À INDY — UN .ZIP DE PDF, UNE FACTURE PAR FICHIER.
+// Ben : « une fonction me permettant de basculer facilement et rapidement mes factures de mon app
+// directement sur Indy pour faire un transfert de données rapide et efficace ». Choix de Ben : PDF de
+// chaque facture · seulement celles pas encore transférées · un seul .zip à partager.
+// CE QU'INDY PERMET (aide officielle Indy, vérifiée le 18/12) : AUCUNE connexion directe ni import en masse.
+// « Facturation > Factures de ventes > + Nouveau > Importer une facture », une par une, SUR ORDINATEUR ; un
+// PDF déposé en haut du formulaire pré-remplit les champs. Le plus rapide possible côté app = livrer d'un
+// coup tous les PDF à déposer, nommés pour être pris dans l'ordre, et tenir le compte de ce qui est passé.
+// • Envoyées : factures VALIDÉES (numéro légal, HTML figé) + factures d'ACOMPTE (même suite de numéros ;
+//   nom de fichier préfixé « ACOMPTE » → cocher « Facture d'acompte » dans Indy). Jamais un brouillon.
+// • Écartées et SIGNALÉES : facture annulée par avoir (l'importer seule gonflerait le CA dans Indy) ;
+//   document sans HTML mémorisé (rien à convertir).
+// • Suivi : `indyTransfereLe` (date) posé seulement quand Ben confirme l'import — partager le .zip ne prouve
+//   pas qu'Indy l'a reçu. Champ ACCESSOIRE (comme le suivi de règlement) : numéro, montant, date, HTML légal
+//   jamais touchés. Annulable depuis la fiche de la facture.
+// ════════════════════════════════════════════════════════════════════════
+function indyEstTransferable(d){ return !!d && (docEstDefinitif(d) || docEstAcompte(d)); }
+// Sélection (PURE) : ce qui part, ce qui reste à faire à la main, et pourquoi.
+function indySelection(docs){
+  const L = (docs||[]).filter(Boolean);
+  const avoirs = L.filter(x=>x.type==='avoir');
+  const aEnvoyer = [], annulees = [], sansHtml = [];
+  L.forEach(d=>{
+    if(!indyEstTransferable(d) || d.indyTransfereLe) return;
+    if(d.type==='facture' && docFactureAnnulee(d, avoirs)){ annulees.push(d); return; }
+    if(!d.html){ sansHtml.push(d); return; }
+    aEnvoyer.push(d);
+  });
+  const tri = (a,b)=> String(a.date||'').localeCompare(String(b.date||'')) || String(a.numero||'').localeCompare(String(b.numero||''), 'fr', {numeric:true}) || ((+a.id||0)-(+b.id||0));
+  aEnvoyer.sort(tri); annulees.sort(tri); sansHtml.sort(tri);
+  return { aEnvoyer, annulees, sansHtml, total: money2(aEnvoyer.reduce((s,d)=>s+(+d.montant||0),0)) };
+}
+// « 001 - F-2026-012 - Emma Dupont - 45.00 EUR.pdf » / « 002 - ACOMPTE - FA-2026-003 - … » (PURE).
+// Lettres de toutes langues, chiffres, espaces et . _ - seulement : aucun caractère que Fichiers, AirDrop
+// ou Windows pourraient refuser ou réécrire. Le rang en tête garde l'ordre chronologique dans le dossier.
+function indyNomFichier(d, rang, clientNom){
+  const propre = s => String(s==null?'':s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]+/gu,' ').replace(/\s+/g,' ').trim();
+  const parts = [ String(rang).padStart(3,'0') ];
+  if(d && d.type==='acompte') parts.push('ACOMPTE');
+  parts.push(propre(d && d.numero) || 'SANS-NUMERO');
+  const cli = propre(clientNom).slice(0,40); if(cli) parts.push(cli);
+  parts.push(money2(+(d&&d.montant)||0).toFixed(2) + ' EUR');
+  return parts.join(' - ') + '.pdf';
+}
+// CRC-32 (ZIP) et archive .zip SANS compression (« stored ») : les PDF sont déjà compressés, et ce format
+// s'ouvre partout (Fichiers iPhone, Mac, Windows) sans bibliothèque. Noms en UTF-8 (drapeau 0x0800).
+const _INDY_CRC = (()=>{ const t = new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c = (c&1) ? (0xEDB88320 ^ (c>>>1)) : (c>>>1); t[n]=c>>>0; } return t; })();
+function indyCrc32(u8){ let c = 0xFFFFFFFF; for(let i=0;i<u8.length;i++) c = _INDY_CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function indyZip(fichiers, quand){
+  const enc = new TextEncoder(), d = quand || new Date();
+  const dosT = ((d.getHours()<<11) | (d.getMinutes()<<5) | (d.getSeconds()>>1)) & 0xFFFF;
+  const dosD = (((d.getFullYear()-1980)<<9) | ((d.getMonth()+1)<<5) | d.getDate()) & 0xFFFF;
+  const locaux = [], centraux = []; let pos = 0;
+  for(const f of (fichiers||[])){
+    const nom = enc.encode(f.nom), data = f.data, crc = indyCrc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint16(8,0,true);
+    h.setUint16(10,dosT,true); h.setUint16(12,dosD,true); h.setUint32(14,crc,true);
+    h.setUint32(18,data.length,true); h.setUint32(22,data.length,true); h.setUint16(26,nom.length,true); h.setUint16(28,0,true);
+    locaux.push(new Uint8Array(h.buffer), nom, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true); c.setUint16(8,0x0800,true); c.setUint16(10,0,true);
+    c.setUint16(12,dosT,true); c.setUint16(14,dosD,true); c.setUint32(16,crc,true);
+    c.setUint32(20,data.length,true); c.setUint32(24,data.length,true); c.setUint16(28,nom.length,true);
+    c.setUint16(30,0,true); c.setUint16(32,0,true); c.setUint16(34,0,true); c.setUint16(36,0,true); c.setUint32(38,0,true); c.setUint32(42,pos,true);
+    centraux.push(new Uint8Array(c.buffer), nom);
+    pos += 30 + nom.length + data.length;
+  }
+  const tailleC = centraux.reduce((s,a)=>s+a.length,0);
+  const fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0,0x06054b50,true); fin.setUint16(8,(fichiers||[]).length,true); fin.setUint16(10,(fichiers||[]).length,true);
+  fin.setUint32(12,tailleC,true); fin.setUint32(16,pos,true);
+  const morceaux = [...locaux, ...centraux, new Uint8Array(fin.buffer)];
+  const out = new Uint8Array(morceaux.reduce((s,a)=>s+a.length,0)); let o = 0;
+  morceaux.forEach(a=>{ out.set(a,o); o += a.length; });
+  return out;
+}
+let _indyPaquet = null;   // { fichier:File, ids:[...], nb, total } — prêt à partager (le partage iOS exige un geste)
+async function indyCompte(){
+  try{ return indySelection(await db.documents.toArray()).aEnvoyer.length; }catch(e){ swallow(e,'indyCompte'); return 0; }
+}
+async function indyEnvoiUI(){
+  const docs = await db.documents.toArray().catch(()=>[]);
+  const clients = await db.clients.toArray().catch(()=>[]);
+  const nomCli = id => (clients.find(c=>+c.id===+id)||{}).nom || '';
+  const S = indySelection(docs);
+  _indyPaquet = null;
+  const ligne = d => `<div class="sum-box" style="font-size:.84rem"><span>${d.type==='acompte'?'<b style="color:#d98324">Acompte</b> · ':''}<b>${esc(d.numero||'')}</b> · ${esc(nomCli(d.clientId)||'—')} <span style="color:#9a8a82">· ${fmtDate(d.date)}</span></span><b>${euro(d.montant||0)}</b></div>`;
+  const aPart = (titre, L, note) => L.length ? `<div class="banner" style="background:#fdf3e7;border-color:#e0a458;margin-top:10px;display:block">⚠ <b>${titre}</b><div class="note" style="margin:4px 0 6px">${note}</div>${L.map(ligne).join('')}</div>` : '';
+  const nbTransf = docs.filter(d=>indyEstTransferable(d) && d.indyTransfereLe).length;
+  openModal(`<h3>📤 Envoyer à Indy</h3>
+    <p class="note" style="margin-top:0">Indy importe les factures une par une, sur ordinateur : <b>Facturation → Factures de ventes → + Nouveau → Importer une facture</b>, puis dépose le PDF en haut du formulaire (Indy le lit et pré-remplit). Vérifie que les totaux HT et TTC tombent au centime.</p>
+    ${S.aEnvoyer.length ? `
+      <div class="sum-box" style="background:#f6efe2"><span><b>${S.aEnvoyer.length} facture${S.aEnvoyer.length>1?'s':''} pas encore transférée${S.aEnvoyer.length>1?'s':''}</b></span><b>${euro(S.total)}</b></div>
+      <div style="max-height:38vh;overflow:auto;margin:6px 0">${S.aEnvoyer.map(ligne).join('')}</div>
+      ${S.aEnvoyer.some(d=>d.type==='acompte')?`<p class="note" style="margin:4px 0">🧾 Pour un fichier « ACOMPTE », coche <b>Facture d'acompte</b> dans Indy.</p>`:''}
+      <div id="indyEtat" class="note" style="margin:8px 0;font-weight:600"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn gold" id="indyBtnPrep" onclick="indyPreparer()">📦 Préparer le .zip</button>
+        <button class="btn gold" id="indyBtnPartager" style="display:none" onclick="indyPartager()">📤 Partager le .zip</button>
+      </div>
+      <div id="indyApres" style="display:none;margin-top:12px;border-top:1px solid var(--hair);padding-top:10px">
+        <p class="note" style="margin:0 0 6px">Une fois ces factures importées dans Indy, marque-les : elles ne repartiront plus dans le prochain envoi.</p>
+        <button class="btn ghost" onclick="indyMarquerPaquet()">✓ Marquer ces ${S.aEnvoyer.length} factures comme transférées</button>
+      </div>`
+      : `<div class="sum-box" style="background:#eef6ee;border:1px solid #cde8cd"><span>✓ Toutes tes factures validées sont déjà transférées</span><b>${nbTransf}</b></div>`}
+    ${aPart('Factures annulées par avoir — non incluses', S.annulees, 'Les importer seules compterait un chiffre d\'affaires qui n\'existe plus. À traiter à la main dans Indy avec leur avoir, puis marque-les depuis leur fiche.')}
+    ${aPart('Factures sans PDF possible — non incluses', S.sansHtml, 'Leur contenu n\'est pas mémorisé dans l\'app : ouvre-les une par une (« Voir / imprimer ») pour les transmettre.')}
+    <p class="note" style="margin-top:10px">${nbTransf} facture${nbTransf>1?'s':''} déjà marquée${nbTransf>1?'s':''} transférée${nbTransf>1?'s':''}. Pour en renvoyer une, ouvre sa fiche → « Remettre dans le prochain envoi ».</p>
+    <button class="btn ghost" style="margin-top:6px" onclick="closeModal()">Fermer</button>`);
+  _indyIds = S.aEnvoyer.map(d=>d.id);
+}
+let _indyIds = [];
+async function indyPreparer(){
+  const btn = document.getElementById('indyBtnPrep'), etat = document.getElementById('indyEtat');
+  const dire = t => { if(etat) etat.textContent = t; };
+  if(btn) btn.disabled = true;
+  try{
+    const docs = (await db.documents.toArray()).filter(d=>_indyIds.includes(d.id));
+    const S = indySelection(docs.concat((await db.documents.toArray()).filter(x=>x.type==='avoir')));   // re-vérifie juste avant (rien d'annulé ou transféré entre-temps)
+    const clients = await db.clients.toArray().catch(()=>[]);
+    const nomCli = id => (clients.find(c=>+c.id===+id)||{}).nom || '';
+    const fichiers = [];
+    for(let k=0;k<S.aEnvoyer.length;k++){
+      const d = S.aEnvoyer[k];
+      dire(`⏳ PDF ${k+1}/${S.aEnvoyer.length} — ${d.numero||''}`);
+      const blob = await docHtmlVersPdfBlob(d.html);
+      fichiers.push({ nom: indyNomFichier(d, k+1, nomCli(d.clientId)), data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    dire('⏳ Assemblage du .zip…');
+    const zip = indyZip(fichiers);
+    const nomZip = `Factures pour Indy - ${today()} - ${fichiers.length} facture${fichiers.length>1?'s':''}.zip`;
+    _indyPaquet = { fichier: new File([zip], nomZip, { type:'application/zip' }), ids: S.aEnvoyer.map(d=>d.id), nb: fichiers.length, total: S.total };
+    dire(`✓ ${fichiers.length} PDF prêts (${euro(S.total)}). Touche « Partager le .zip ».`);
+    if(btn) btn.style.display = 'none';
+    const p = document.getElementById('indyBtnPartager'); if(p) p.style.display = '';
+    const a = document.getElementById('indyApres'); if(a) a.style.display = '';
+  }catch(e){
+    swallow(e,'indyPreparer');
+    dire('⚠️ Préparation impossible : ' + ((e && e.message) || 'erreur') + '. Rien n\'a été marqué.');
+    if(btn) btn.disabled = false;
+  }
+}
+// Dans le toucher même (exigence iOS) : partage du .zip, sinon téléchargement.
+function indyPartager(){
+  const P = _indyPaquet; if(!P){ toast('Prépare d\'abord le .zip'); return; }
+  try{
+    if(navigator.canShare && navigator.canShare({ files:[P.fichier] })){
+      navigator.share({ files:[P.fichier], title: P.fichier.name.replace(/\.zip$/i,'') }).catch(e=>{ if(!(e && e.name==='AbortError')) swallow(e,'indyPartager'); });
+      return;
+    }
+  }catch(e){ swallow(e,'indyPartager/canShare'); }
+  try{
+    const url = URL.createObjectURL(P.fichier);
+    const a = document.createElement('a'); a.href = url; a.download = P.fichier.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  }catch(e){ swallow(e,'indyPartager/telechargement'); toast('⚠️ Impossible de partager le .zip'); }
+}
+// Marque transférées : seulement sur confirmation, et chaque échec se VOIT (règle v1474).
+async function indyMarquer(ids, date){
+  let ok = 0; const echecs = [];
+  for(const id of (ids||[])){
+    try{ await db.documents.update(id, { indyTransfereLe: date || today() }); ok++; }
+    catch(e){ swallow(e,'indyMarquer'); echecs.push(id); }
+  }
+  if(typeof markUnsaved==='function') markUnsaved();
+  return { ok, echecs };
+}
+async function indyMarquerPaquet(){
+  const P = _indyPaquet; if(!P || !P.ids.length){ toast('Rien à marquer'); return; }
+  if(!confirm(`As-tu bien importé ces ${P.nb} factures dans Indy ?\n\nElles seront marquées « transférées » et ne repartiront plus dans le prochain envoi (annulable facture par facture).`)) return;
+  const r = await indyMarquer(P.ids);
+  _indyPaquet = null;
+  closeModal();
+  toast(r.echecs.length ? `⚠️ ${r.ok} marquée(s), ${r.echecs.length} en échec — relance « Envoyer à Indy »` : `✓ ${r.ok} facture${r.ok>1?'s':''} marquée${r.ok>1?'s':''} transférée${r.ok>1?'s':''} vers Indy`);
+  if(view==='documents') renderDocuments();
+}
+async function indyBasculerDoc(id, transferee){
+  const r = transferee ? await indyMarquer([id]) : await (async()=>{ try{ await db.documents.update(id, { indyTransfereLe: '' }); if(typeof markUnsaved==='function') markUnsaved(); return {ok:1,echecs:[]}; }catch(e){ swallow(e,'indyBasculerDoc'); return {ok:0,echecs:[id]}; } })();
+  if(r.echecs.length){ toast('⚠️ Enregistrement impossible — réessaie'); return; }
+  toast(transferee ? '✓ Marquée transférée vers Indy' : '↩︎ Remise dans le prochain envoi vers Indy');
+  docOpen(id);
+  if(view==='documents') renderDocuments();
+}
+// Ligne de la fiche d'une facture / d'un acompte.
+function indyLigneDetailHtml(d){
+  if(!indyEstTransferable(d)) return '';
+  return d.indyTransfereLe
+    ? `<div class="sum-box" style="margin-top:8px"><span>📤 Indy : transférée le ${fmtDate(d.indyTransfereLe)}</span><b><button class="btn ghost sm" onclick="indyBasculerDoc(${d.id},false)">Remettre dans le prochain envoi</button></b></div>`
+    : `<div class="sum-box" style="margin-top:8px"><span>📤 Indy : pas encore transférée</span><b><button class="btn ghost sm" onclick="indyBasculerDoc(${d.id},true)">Marquer transférée</button></b></div>`;
 }
 
 // Création d'un devis : on réutilise le formulaire de commande complet, en mode devis.
@@ -13016,6 +13214,7 @@ async function docOpen(id){
     <div class="sum-box"><span>Date</span><b>${fmtDate(d.date)}</b></div>
     ${d.type==='devis'?`<div class="sum-box"><span>Valable jusqu'au</span><b>${fmtDate(d.expiration)}</b></div>`:''}
     ${liensHtml}
+    ${indyLigneDetailHtml(d)}
     ${(d.type==='devis'&&d.statut==='en_attente')?`
       <div class="field" style="margin-top:10px"><label>Acompte reçu (€) — facultatif</label>
         <input type="number" min="0" step="0.01" id="docAcompte" value="${acompte>0?acompte:''}" placeholder="ex : 100" oninput="docSetAcompte(${d.id},this.value)"></div>
